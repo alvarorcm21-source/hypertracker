@@ -6,7 +6,7 @@
    =================================================================== */
 
 // Cambia este número cada vez que publiques una nueva versión en GitHub
-const CACHE_NAME = 'fittracker-v1.0.3';
+const CACHE_NAME = 'fittracker-v2.0.0';
 
 const CORE_ASSETS = [
   './',
@@ -16,6 +16,7 @@ const CORE_ASSETS = [
   './icon-512x512.png',
   './apple-touch-icon.png',
   './favicon-32x32.png'
+   './supabase-sync.js'
 ];
 
 // 1. Instalación: precarga archivos base y activa de inmediato sin esperar
