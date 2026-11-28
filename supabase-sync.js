@@ -1,6 +1,6 @@
 /* =====================================================================
-   FitTracker v2.0 - Módulo de Sincronización en la Nube (Supabase)
-   Arquitectura Local-First + Realtime + Migración de localStorage
+   FitTracker v2.0.1 - Módulo de Sincronización en la Nube (Supabase)
+   Arquitectura Local-First + Realtime + Migración sin duplicados
    ===================================================================== */
 (function () {
   const SUPABASE_URL = 'https://ljshdeexouqbartlrumx.supabase.co';
@@ -19,7 +19,6 @@
   let realtimeChannel = null;
   let isSyncing = false;
 
-  // Helpers compatibles con el namespace de FitTracker
   function pKey(pid, suffix) {
     return `fittracker::${pid}::${suffix}`;
   }
@@ -39,6 +38,15 @@
     }
   }
   function notify(msg, isError = false) {
+    const box = document.getElementById('fc-sync-msg');
+    if (box) {
+      box.textContent = msg;
+      box.className = `text-xs text-center break-words p-2.5 rounded-xl border ${
+        isError
+          ? 'bg-rose-950/70 border-rose-500/40 text-rose-300'
+          : 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
+      }`;
+    }
     if (typeof window.showToast === 'function') {
       window.showToast(msg, isError);
     } else {
@@ -68,8 +76,8 @@
         <span id="fitcloud-label">Nube</span>
       </button>
 
-      <!-- Modal FitCloud -->
-      <div id="fitcloud-modal" class="fixed inset-0 z-[110] bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
+      <!-- Modal FitCloud (z-[95] para no tapar el toast de z-[110]) -->
+      <div id="fitcloud-modal" class="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
         <div class="w-full max-w-sm bg-[#0d1424] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
           <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <div>
@@ -95,9 +103,9 @@
           <!-- Vista Conectado -->
           <div id="fitcloud-connected-view" class="hidden space-y-2.5">
             <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs space-y-1">
-              <div class="flex justify-between">
+              <div class="flex justify-between gap-2">
                 <span class="text-slate-400">Usuario:</span>
-                <span id="fc-user-name" class="font-bold text-white">--</span>
+                <span id="fc-user-name" class="font-bold text-white truncate">--</span>
               </div>
               <div class="flex justify-between">
                 <span class="text-slate-400">Rol:</span>
@@ -118,6 +126,8 @@
               class="w-full py-2.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 font-bold text-xs border border-blue-500/40 transition">
               ↑ Subir respaldo local a la nube (Migrar)
             </button>
+
+            <p id="fc-sync-msg" class="text-xs text-center hidden break-words p-2.5 rounded-xl bg-slate-900 border border-slate-800"></p>
 
             <button onclick="window.FitCloud.logout()"
               class="w-full py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/50 text-rose-300 font-bold text-xs border border-rose-800/50 transition">
@@ -162,62 +172,85 @@
       const uid = currentUser.id;
       const pid = activeLocalPid;
 
-      // 1) Training logs
+      // 1) Training logs (deduplicados por fecha + slot + ejercicio)
       const logs = readLS(pKey(pid, 'logs'), []);
       if (logs.length > 0) {
-        const rows = logs.map(l => ({
-          user_id: uid,
-          log_date: l.date,
-          slot_id: String(l.slotId || ''),
-          exercise_name: l.exercise,
-          sets: l.sets || [],
-          updated_at: new Date().toISOString()
-        }));
-        const { error } = await sb.from('training_logs').upsert(rows, {
-          onConflict: 'user_id,log_date,slot_id,exercise_name'
+        const logMap = new Map();
+        logs.forEach(l => {
+          if (!l || !l.date || !l.exercise) return;
+          const dateStr = String(l.date).trim();
+          const slot = String(l.slotId || '');
+          const exName = String(l.exercise).trim();
+          logMap.set(`${dateStr}::${slot}::${exName}`, {
+            user_id: uid,
+            log_date: dateStr,
+            slot_id: slot,
+            exercise_name: exName,
+            sets: l.sets || [],
+            updated_at: new Date().toISOString()
+          });
         });
-        if (error) throw error;
+        const rows = Array.from(logMap.values());
+        if (rows.length > 0) {
+          const { error } = await sb.from('training_logs').upsert(rows, {
+            onConflict: 'user_id,log_date,slot_id,exercise_name'
+          });
+          if (error) throw error;
+        }
       }
 
-      // 2) Readiness logs
+      // 2) Readiness logs (compatible con stress o energy)
       const readiness = readLS(pKey(pid, 'readiness'), {});
       const rEntries = Object.entries(readiness);
       if (rEntries.length > 0) {
-        const rows = rEntries.map(([date, r]) => ({
-          user_id: uid,
-          log_date: date,
-          sleep: Number(r.sleep) || 7,
-          stress: Math.min(5, Math.max(1, parseInt(r.stress, 10) || 2)),
-          doms: Math.min(5, Math.max(1, parseInt(r.doms, 10) || 2)),
-          score: Math.min(100, Math.max(0, parseInt(r.score, 10) || 80))
-        }));
-        const { error } = await sb.from('readiness_logs').upsert(rows, {
-          onConflict: 'user_id,log_date'
-        });
-        if (error) throw error;
+        const rows = rEntries
+          .filter(([date, r]) => date && r)
+          .map(([date, r]) => ({
+            user_id: uid,
+            log_date: String(date).trim(),
+            sleep: Number(r.sleep) || 7,
+            stress: Math.min(5, Math.max(1, parseInt(r.stress ?? r.energy, 10) || 2)),
+            doms: Math.min(5, Math.max(1, parseInt(r.doms, 10) || 2)),
+            score: Math.min(100, Math.max(0, parseInt(r.score, 10) || 80))
+          }));
+        if (rows.length > 0) {
+          const { error } = await sb.from('readiness_logs').upsert(rows, {
+            onConflict: 'user_id,log_date'
+          });
+          if (error) throw error;
+        }
       }
 
-      // 3) Body logs
+      // 3) Body logs (deduplicados por fecha)
       const bodyLogs = readLS(pKey(pid, 'bodyLogs'), []);
       if (bodyLogs.length > 0) {
-        const rows = bodyLogs.map(b => ({
-          user_id: uid,
-          log_date: b.date,
-          weight_kg: b.weight ? Number(b.weight) : null,
-          kcal: (b.kcal || b.calories) ? parseInt(b.kcal || b.calories, 10) : null,
-          photo_url: b.photoUrl || null
-        }));
-        const { error } = await sb.from('body_logs').upsert(rows, {
-          onConflict: 'user_id,log_date'
+        const bodyMap = new Map();
+        bodyLogs.forEach(b => {
+          if (!b || !b.date) return;
+          const dateStr = String(b.date).trim();
+          bodyMap.set(dateStr, {
+            user_id: uid,
+            log_date: dateStr,
+            weight_kg: b.weight ? Number(b.weight) : null,
+            kcal: (b.kcal || b.calories) ? parseInt(b.kcal || b.calories, 10) : null,
+            photo_url: b.photoUrl || null
+          });
         });
-        if (error) throw error;
+        const rows = Array.from(bodyMap.values());
+        if (rows.length > 0) {
+          const { error } = await sb.from('body_logs').upsert(rows, {
+            onConflict: 'user_id,log_date'
+          });
+          if (error) throw error;
+        }
       }
 
       // 4) LISS logs
       const lissLogs = readLS(pKey(pid, 'lissLogs'), []);
       for (const l of lissLogs) {
+        if (!l || !l.date) continue;
         await sb.from('liss_logs').delete().eq('user_id', uid).eq('log_date', l.date);
-        await sb.from('liss_logs').insert({
+        const { error } = await sb.from('liss_logs').insert({
           user_id: uid,
           log_date: l.date,
           duration_min: parseInt(l.duration, 10) || 20,
@@ -225,6 +258,7 @@
           speed: Number(l.speed) || 0,
           distance_km: Number(l.distanceKm) || 0
         });
+        if (error) throw error;
       }
 
       // 5) Setup memos e imágenes (user_exercise_prefs)
@@ -273,18 +307,19 @@
       const permSched = readLS(pKey(pid, 'permSchedule'), null);
       if (permSched) {
         await sb.from('weekly_schedules').delete().eq('user_id', uid).is('week_start_date', null);
-        await sb.from('weekly_schedules').insert({
+        const { error: schedErr } = await sb.from('weekly_schedules').insert({
           user_id: uid,
           week_start_date: null,
           active_days: permSched,
           updated_by: uid
         });
+        if (schedErr) throw schedErr;
       }
 
       if (showFeedback) notify('¡Respaldo local subido a Supabase con éxito!');
     } catch (err) {
       console.error('[FitCloud] Error subiendo datos:', err);
-      if (showFeedback) notify(`Error al subir: ${err.message}`, true);
+      if (showFeedback) notify(`Error al subir: ${err.message || JSON.stringify(err)}`, true);
     } finally {
       isSyncing = false;
     }
@@ -310,6 +345,9 @@
         sb.from('weekly_schedules').select('*').eq('user_id', uid)
       ]);
 
+      const firstErr = [logsRes, readRes, bodyRes, lissRes, prefsRes, tplRes, schedRes].find(r => r.error)?.error;
+      if (firstErr) throw firstErr;
+
       if (logsRes.data && logsRes.data.length > 0) {
         const mapped = logsRes.data.map(r => ({
           date: r.log_date,
@@ -323,7 +361,7 @@
       if (readRes.data && readRes.data.length > 0) {
         const obj = {};
         readRes.data.forEach(r => {
-          obj[r.log_date] = { sleep: Number(r.sleep), stress: r.stress, doms: r.doms, score: r.score };
+          obj[r.log_date] = { sleep: Number(r.sleep), stress: r.stress, energy: r.stress, doms: r.doms, score: r.score };
         });
         writeLS(pKey(pid, 'readiness'), obj);
       }
@@ -384,7 +422,7 @@
       }
     } catch (err) {
       console.error('[FitCloud] Error descargando:', err);
-      if (reloadAfter) notify(`Error al descargar: ${err.message}`, true);
+      if (reloadAfter) notify(`Error al descargar: ${err.message || JSON.stringify(err)}`, true);
     } finally {
       isSyncing = false;
     }
@@ -449,7 +487,7 @@
   }
 
   // ===================================================================
-  // 6. AUTENTICACIÓN Y ARRANQUE
+  // 6. AUTENTICACIÓN Y ARRANQUE SEGURO
   // ===================================================================
   async function loadUserSession() {
     const { data } = await sb.auth.getSession();
@@ -521,17 +559,14 @@
     pullFromCloud
   };
 
-  window.addEventListener('DOMContentLoaded', () => {
+  function startFitCloud() {
     injectCloudUI();
     loadUserSession();
-  });
-function startFitCloud() {
-  injectCloudUI();
-  loadUserSession();
-}
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', startFitCloud);
-} else {
-  startFitCloud();
-}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startFitCloud);
+  } else {
+    startFitCloud();
+  }
 })();
