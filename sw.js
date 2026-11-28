@@ -16,7 +16,7 @@ const CORE_ASSETS = [
   './icon-512x512.png',
   './apple-touch-icon.png',
   './favicon-32x32.png'
-   './supabase-sync.js'
+  './supabase-sync.js'
 ];
 
 // 1. Instalación: precarga archivos base y activa de inmediato sin esperar
