@@ -6,7 +6,7 @@
    =================================================================== */
 
 // Cambia este número cada vez que publiques una nueva versión en GitHub
-const CACHE_NAME = 'fittracker-v2.0.0';
+const CACHE_NAME = 'fittracker-v2.0.1';
 
 const CORE_ASSETS = [
   './',
