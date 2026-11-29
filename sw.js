@@ -1,11 +1,12 @@
 /* ===================================================================
-   FitTracker v2.0.4 - Service Worker (Network-First + Auto-Update)
-   =================================================================== */
-const CACHE_NAME = 'fittracker-v2.0.4';
+   FitTracker v2.1.0 - Service Worker (Network-First + Auto-Update)
+=================================================================== */
+const CACHE_NAME = 'fittracker-v2.1.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './supabase-sync.js',
+  './v21-upgrades.js',
   './manifest.json',
   './icon-192x192.png',
   './icon-512x512.png',
