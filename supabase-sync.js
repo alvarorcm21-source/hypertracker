@@ -1,13 +1,8 @@
 /* =====================================================================
-   FitTracker v2.0.3 - Módulo Cloud (Supabase) + Upgrades Consolidados
-   - Limpieza de etiquetas "v1.0.0"
-   - Sincronización Local-First + Pop-up "Actualizar" para Entrenado
-   - Botón "Enviar Cambios" exclusivo para fechas (Cambio de días)
-   - Analíticas ordenadas (Filtro por Músculo + Desglose por Músculo)
-   - Modo Deload, Bitácora Beta, One-Hand (-2.5/+2.5/Ant), Atajo Coach
-   - Bloqueo de ejercicios terminados y prioridad a pendientes
+   FitTracker v2.0.4 - Cloud (Supabase) + Limpieza UX + Guías Nippard
    ===================================================================== */
 (function () {
+  const APP_VERSION = 'v2.0.4';
   const SUPABASE_URL = 'https://ljshdeexouqbartlrumx.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_mKFA1FH6TKLm4vUgDrI94Q_wrtw98XC';
 
@@ -16,15 +11,333 @@
 
   let currentUser = null;
   let currentProfile = null;
-  let traineeProfile = null; // Perfil de Ariel vinculado al Coach
+  let traineeProfile = null;
   let activeLocalPid = 'alvaro';
   let realtimeChannel = null;
   let isSyncing = false;
 
-  // Estado local de upgrades UX
   let lastWorkoutIdx = 0;
-  let unlockedSlotsToday = {}; // { [slotId]: true }
+  let unlockedSlotsToday = {};
   let pendingCoachUpdate = false;
+  let pendingUpdateMessage = 'Modificación recibida del Coach.';
+
+  // ===================================================================
+  // BASE DE GUÍAS DETALLADAS (TIP NIPPARD + EJECUCIÓN PASO A PASO)
+  // ===================================================================
+  const DETAILED_GUIDES = {
+    'press de banca': {
+      tip: 'Prioriza estabilidad escapular y leg drive; una pausa breve en el pecho maximiza el estímulo en estiramiento.',
+      steps: [
+        'Acuéstate con ojos bajo la barra, retrae y deprime escápulas creando un arco torácico firme y pies anclados al piso.',
+        'Saca la barra y bájala controlada (2–3 s) hacia la parte baja del esternón manteniendo los codos a ~45° del torso.',
+        'Toca el pecho sin rebotar y empuja explosivo hacia arriba y ligeramente atrás, sin despegar glúteos del banco.'
+      ]
+    },
+    'press inclinado': {
+      tip: 'Inclinación moderada (20°–30°) maximiza el haz clavicular del pectoral sin que el deltoides anterior domine.',
+      steps: [
+        'Ajusta el banco a 20°–30°, apoya firme la espalda alta y retrae suavemente las escápulas.',
+        'Baja la barra o mancuernas en 2–3 s hacia la parte alta del pecho manteniendo antebrazos verticales.',
+        'Empuja controlado hasta extender casi por completo sin perder la tensión en el pectoral superior.'
+      ]
+    },
+    'press inclinado con mancuernas': {
+      tip: 'Las mancuernas permiten mayor rango de estiramiento en la base; mantén trayectoria ligeramente convergente.',
+      steps: [
+        'Banco a 25°–30°, pies firmes y mancuernas alineadas sobre los hombros con codos a ~45°.',
+        'Desciende en 2–3 s hasta sentir estiramiento profundo en el pecho superior sin dejar caer los hombros adelante.',
+        'Empuja juntando ligeramente las mancuernas arriba sin chocarlas, controlando cada repetición.'
+      ]
+    },
+    'press de pecho en maquina': {
+      tip: 'Alta estabilidad que permite llevar series muy cerca del fallo técnico con fatiga sistémica mínima.',
+      steps: [
+        'Regula el asiento para que los agarres queden alineados con la línea media-baja de tu pectoral.',
+        'Pega espalda alta y cabeza al respaldo; empuja hacia adelante pensando en acercar los bíceps al centro.',
+        'Regresa en 2–3 s buscando estiramiento completo sin despegar los hombros del respaldo.'
+      ]
+    },
+    'pec-deck': {
+      tip: 'Excelente aislamiento en tensión constante; piensa en juntar los codos al frente, no las manos.',
+      steps: [
+        'Ajusta el asiento para que los brazos queden a la altura del pecho medio, con ligera flexión fija en codos.',
+        'Abre controlado hasta sentir estiramiento firme en el pectoral manteniendo escápulas pegadas al respaldo.',
+        'Cierra en arco amplio apretando el pecho 1 segundo al centro antes de volver en 2–3 s.'
+      ]
+    },
+    'press militar': {
+      tip: 'Compuesto clave para deltoides anterior; evita hiperextender la zona lumbar apretando glúteos y abdomen.',
+      steps: [
+        'Agarra la barra ligeramente más ancho que tus hombros, antebrazos verticales y codos apenas por delante de la barra.',
+        'Inhala y aprieta abdomen/glúteos; empuja la barra en línea recta pasando cerca del rostro.',
+        'Mete ligeramente la cabeza al pasar la frente, bloquea arriba y baja controlado (2 s) hasta la clavícula.'
+      ]
+    },
+    'press de hombros en maquina': {
+      tip: 'Estabilidad máxima para sobrecargar deltoides sin limitar la serie por fatiga del core.',
+      steps: [
+        'Ajusta el asiento para iniciar el empuje a la altura de las orejas/hombros con codos en el plano escapular (~30° adelante).',
+        'Empuja hacia arriba de forma fluida sin encoger los trapecios hacia las orejas.',
+        'Desciende controlado en 2–3 s manteniendo tensión constante sin soltar las placas abajo.'
+      ]
+    },
+    'elevaciones laterales': {
+      tip: 'Eleva en el plano escapular (~30° hacia adelante) pensando en alejar las manos hacia las paredes, no solo subir.',
+      steps: [
+        'De pie con torso firme y leve inclinación adelante; brazos casi extendidos con mínima flexión de codo.',
+        'Eleva las mancuernas hacia los lados en un arco amplio hasta la altura de los hombros sin balancear el torso.',
+        'Haz una micro-pausa arriba y baja en 2–3 s resistiendo la gravedad hasta casi tocar los muslos.'
+      ]
+    },
+    'elevaciones laterales en polea': {
+      tip: 'S-Tier de Nippard: la polea a altura de la muñeca/cadera entrega máxima tensión justo en la zona de estiramiento.',
+      steps: [
+        'Coloca la polea a la altura de tu mano/cadera y sitúate de costado sujetando el asa con el brazo alejado.',
+        'Inicia el movimiento desde el deltoides lateral barriendo el brazo hacia afuera en plano escapular.',
+        'Sube hasta la línea del hombro y regresa lento (2–3 s) cruzando apenas frente al cuerpo para estirar.'
+      ]
+    },
+    'pajaros en pec-deck inverso': {
+      tip: 'S-Tier para deltoides posterior: busca un arco lo más amplio posible sin retraer en exceso las escápulas.',
+      steps: [
+        'Siéntate de frente al respaldo con el pecho apoyado y agarre neutro o prono según donde sientas mejor el hombro posterior.',
+        'Barre los brazos hacia atrás dibujando un semicírculo amplio, manteniendo los hombros bajos.',
+        'Detente cuando los brazos queden en línea con tu torso y vuelve en 2–3 s controlando todo el recorrido.'
+      ]
+    },
+    'face pulls': {
+      tip: 'Clásico de salud escapular y deltoides posterior; prioriza rotación externa llevando muñecas detrás de los codos.',
+      steps: [
+        'Polea a altura del pecho/rostro con cuerda; da un paso atrás y afirma tu postura.',
+        'Tira de la cuerda hacia tu frente separando las manos mientras rotas externamente los hombros.',
+        'Sostén 1 segundo apretando deltoides posterior y espalda alta; extiende los brazos con control.'
+      ]
+    },
+    'extension triceps en polea': {
+      tip: 'Mantén los codos clavados a los costados; solo debe moverse la articulación del codo.',
+      steps: [
+        'Inclina ligeramente el torso, fija los codos junto a las costillas y toma la barra o cuerda.',
+        'Extiende completamente los codos empujando hacia abajo hasta sentir contracción fuerte del tríceps.',
+        'Sube lento en 2–3 s hasta flexionar el codo un poco más de 90° sin que los codos se vayan hacia adelante.'
+      ]
+    },
+    'extension triceps sobre la cabeza': {
+      tip: 'S-Tier de Nippard: el brazo elevado estira al máximo la cabeza larga del tríceps, disparando hipertrofia.',
+      steps: [
+        'De espaldas a la polea (o con mancuerna), lleva los codos apuntando hacia arriba/adelante cerca de la cabeza.',
+        'Flexiona los codos en 2–3 s dejando que las manos bajen detrás de la nuca en estiramiento profundo.',
+        'Extiende por completo hacia adelante y arriba manteniendo los codos estables.'
+      ]
+    },
+    'dominadas / jalon al pecho': {
+      tip: 'Inicia siempre deprimiendo los hombros antes de doblar los codos; piensa en llevar los codos a tus bolsillos.',
+      steps: [
+        'Agarre ligeramente más ancho que hombros, pecho alto y escápulas libres arriba para estirar el dorsal.',
+        'Baja los hombros y tira llevando los codos hacia abajo y pegados al costado hasta que la barra llegue a la clavícula.',
+        'Controla la subida en 2–3 s hasta extender brazos completamente arriba sin balancear la espalda baja.'
+      ]
+    },
+    'dominadas lastradas / jalon pesado': {
+      tip: 'Enfoque de fuerza e hipertrofia dorsal: rango completo desde estiramiento arriba hasta pecho alto abajo.',
+      steps: [
+        'Asegura lastre o rodilleras firmes; comienza con brazos extendidos y dorsales totalmente estirados.',
+        'Tira explosivo llevando el pecho hacia la barra y los codos hacia la cadera.',
+        'Desciende en 2–3 s con total control evitando colgar con rebote en los hombros.'
+      ]
+    },
+    'remo en t': {
+      tip: 'S-Tier para densidad de espalda: deja que las escápulas se abran en la base y retráelas con fuerza arriba.',
+      steps: [
+        'Apoya el pecho firmemente (o fija espalda neutra en bisagra de cadera) para anular impulso lumbar.',
+        'Deja caer los hombros adelante en cada repetición para estirar romboides y trapecio medio.',
+        'Tira llevando los codos hacia atrás, aprieta la espalda alta 1 s y baja en 2–3 s.'
+      ]
+    },
+    'remo con barra': {
+      tip: 'Mantén el ángulo del torso estable (45° o paralelo estilo Pendlay) sin usar la espalda baja como palanca.',
+      steps: [
+        'Pies al ancho de caderas, bisagra de cadera firme, espalda neutra y barra colgando sobre el mediopié.',
+        'Rema la barra hacia el ombligo/esternón bajo guiando con los codos y apretando escápulas.',
+        'Baja la barra con control (2 s) manteniendo el torso quieto durante toda la serie.'
+      ]
+    },
+    'remo con apoyo en pecho': {
+      tip: 'Elimina fatiga lumbar por completo; ideal para apretar fuerte espalda media y trapecio sin trampear.',
+      steps: [
+        'Ajusta el soporte para que el pecho quede firme y los brazos se extiendan sin despegar el torso.',
+        'Inicia en estiramiento escapular completo y tira llevando los codos atrás.',
+        'Pausa breve en contracción máxima y regresa en 2–3 s sin soltar la tensión.'
+      ]
+    },
+    'remo en polea baja apoyado': {
+      tip: 'Mantén codos pegados al torso para enfatizar dorsal ancho, o más abiertos para espalda alta.',
+      steps: [
+        'Siéntate erguido con pecho alto y ligera flexión de rodillas (o pecho apoyado si la máquina lo permite).',
+        'Permite que los hombros avancen controlado al frente para estirar el dorsal.',
+        'Tira hacia el abdomen bajo llevando los codos atrás sin inclinarte excesivamente hacia atrás.'
+      ]
+    },
+    'encogimientos kelso': {
+      tip: 'Aislamiento puro de trapecio medio y romboides: los brazos permanecen casi rectos, solo se mueven las escápulas.',
+      steps: [
+        'Apoya el pecho en banco inclinado o máquina de remo con los brazos extendidos al frente.',
+        'Sin doblar los codos, junta las escápulas con fuerza hacia atrás y ligeramente arriba.',
+        'Sostén 1–2 s en máxima contracción y deja que las escápulas vuelvan a abrirse lento.'
+      ]
+    },
+    'curl bayesiano en polea': {
+      tip: 'S-Tier de Nippard: el hombro en extensión detrás del torso estira al máximo la cabeza larga del bíceps.',
+      steps: [
+        'Da la espalda a una polea baja y adelanta un paso para que tu brazo quede ligeramente detrás del torso.',
+        'Mantén el codo quieto detrás de la cadera y flexiona el brazo subiendo la mano hacia el hombro.',
+        'Aprieta el bíceps arriba y baja en 2–3 s hasta estirar por completo sin mover el hombro.'
+      ]
+    },
+    'curl de biceps inclinado': {
+      tip: 'Banco a 45°–60° coloca el bíceps en posición estirada; evita adelantar los codos al subir.',
+      steps: [
+        'Siéntate con espalda pegada al banco inclinado y deja colgar los brazos perpendiculares al suelo.',
+        'Flexiona los codos supinando las palmas sin despegar los hombros del respaldo.',
+        'Baja controlado en 2–3 s hasta extensión casi completa del codo.'
+      ]
+    },
+    'curl martillo': {
+      tip: 'Agarre neutro enfatiza braquial y braquiorradial, dando grosor al brazo y antebrazo.',
+      steps: [
+        'De pie con mancuernas a los costados, palmas enfrentadas (pulgares apuntando arriba) y codos fijos.',
+        'Sube las mancuernas hacia los hombros sin balancear la espalda ni abrir los codos.',
+        'Desciende en 2–3 s manteniendo la muñeca neutra todo el tiempo.'
+      ]
+    },
+    'sentadilla con barra': {
+      tip: 'Inhala profundo al abdomen (bracing/Valsalva) antes de bajar y busca tu profundidad máxima consistente.',
+      steps: [
+        'Apoya la barra firme en trapecios, pies al ancho de hombros y punteras ligeramente hacia afuera.',
+        'Toma aire al abdomen, destraba rodillas y cadera a la vez y baja en 2–3 s manteniendo rodillas alineadas con punteras.',
+        'Empuja el piso con toda la planta del pie subiendo explosivo sin que la cadera suba antes que el pecho.'
+      ]
+    },
+    'sentadilla barra baja / prensa pesada': {
+      tip: 'Prioriza estabilidad de tronco y control en la bajada; usa rango completo sin despegar la pelvis/lumbar.',
+      steps: [
+        'Coloca pies firmes (ancho de hombros) y realiza bracing abdominal antes de iniciar cada repetición.',
+        'Desciende controlado en 2–3 s maximizando flexión de rodilla y cadera sin despegar talones ni redondear lumbar.',
+        'Empuja fuerte y continuo hasta extender sin bloquear violentamente las rodillas.'
+      ]
+    },
+    'prensa con pies arriba': {
+      tip: 'Pies más altos en la plataforma desplazan parte del trabajo a glúteos e isquios reduciendo estrés en rodilla.',
+      steps: [
+        'Coloca los pies en la mitad superior de la plataforma y agarra fuerte las asas laterales para fijar la cadera.',
+        'Baja el carro en 2–3 s hasta el punto más profundo antes de que tu espalda baja empiece a despegarse del asiento.',
+        'Empuja con talones y mediopié manteniendo rodillas alineadas, sin bloquear del todo arriba.'
+      ]
+    },
+    'extensiones de cuadriceps': {
+      tip: 'Aislamiento S-Tier para el recto femoral; una pausa de 1 s arriba dispara el estímulo.',
+      steps: [
+        'Alinea el eje de la máquina con tus rodillas y coloca el rodillo justo sobre los tobillos.',
+        'Agarra las asas para anclar los glúteos al asiento y extiende las rodillas con fuerza.',
+        'Pausa 1 segundo arriba apretando cuádriceps y baja lento en 2–3 s buscando máxima flexión.'
+      ]
+    },
+    'peso muerto rumano (rdl)': {
+      tip: 'S-Tier de isquios y glúteos: el movimiento termina cuando tu cadera deja de retroceder, no cuando bajas más la espalda.',
+      steps: [
+        'De pie con barra pegada a los muslos, rodillas apenas dobladas y fijas durante todo el movimiento.',
+        'Empuja la cadera hacia atrás como una bisagra deslizando la barra rozando muslos y espinillas con columna neutra.',
+        'Al sentir estiramiento máximo en isquios (bajo rodillas/media espinilla), empuja la cadera adelante apretando glúteos.'
+      ]
+    },
+    'curl de isquios sentado': {
+      tip: 'S-Tier de Nippard: al tener la cadera flexionada, los isquios trabajan más estirados que en el curl tumbado.',
+      steps: [
+        'Alinea el eje de la máquina con tu rodilla y fija bien firme la almohadilla sobre los muslos.',
+        'Flexiona las rodillas llevando el rodillo hacia atrás y debajo del asiento con control.',
+        'Pausa breve en contracción máxima y regresa en 2–3 s hasta estirar por completo sin rebotar.'
+      ]
+    },
+    'zancadas caminando (lunges)': {
+      tip: 'Zancada larga con torso levemente inclinado enfatiza glúteo; paso más corto y erguido enfatiza cuádriceps.',
+      steps: [
+        'Da un paso firme hacia adelante manteniendo el ancho de caderas (no camines en cuerda floja).',
+        'Desciende controlado hasta que la rodilla trasera casi roce el suelo manteniendo estable la rodilla delantera.',
+        'Empuja fuerte a través de toda la planta del pie delantero para avanzar al siguiente paso.'
+      ]
+    },
+    'hip thrust': {
+      tip: 'S-Tier para glúteos: mantén costillas abajo y mentón recogido para evitar arquear la espalda baja arriba.',
+      steps: [
+        'Apoya la base de las escápulas en el banco, barra acolchada sobre la cadera y espinillas verticales arriba.',
+        'Empuja con los talones elevando la cadera hasta formar una línea recta de rodillas a hombros.',
+        'Aprieta glúteos 1 s arriba haciendo retroversión pélvica y baja controlado en 2 s.'
+      ]
+    },
+    'maquina abductores': {
+      tip: 'Trabaja glúteo medio y estabilidad pélvica; evita rebotar las placas en el cierre.',
+      steps: [
+        'Siéntate con espalda firme (o inclinado levemente adelante para más rango) y pies apoyados.',
+        'Abre las piernas empujando con el costado externo de las rodillas hasta máxima amplitud.',
+        'Pausa 1 s afuera y cierra lento en 2–3 s manteniendo tensión constante.'
+      ]
+    },
+    'maquina aductores': {
+      tip: 'Prioriza el estiramiento profundo al abrir; el aductor mayor responde muy bien a rango completo controlado.',
+      steps: [
+        'Ajusta el rango de apertura a tu movilidad cómoda para sentir estiramiento en la cara interna del muslo.',
+        'Cierra las piernas de forma fluida apretando los aductores en el centro.',
+        'Regresa en 2–3 s controlando la apertura sin dejar que el peso te tire de golpe.'
+      ]
+    },
+    'elevaciones de gemelos de pie': {
+      tip: 'La evidencia de Nippard es clara: la pausa en estiramiento abajo (1–2 s) es la parte más importante del movimiento.',
+      steps: [
+        'Apoya solo la parte delantera del pie (metatarso) con rodillas extendidas y abdomen firme.',
+        'Baja los talones lo máximo posible y haz una pausa real de 1–2 segundos en estiramiento profundo.',
+        'Sube empujando con la bola del pie sin rebotar ni flexionar rodillas; baja en 2–3 s.'
+      ]
+    },
+    'elevaciones de gemelos en prensa': {
+      tip: 'Igual que de pie: piernas casi rectas y pausa obligatoria de 1–2 s en estiramiento para anular el rebote del tendón de Aquiles.',
+      steps: [
+        'Coloca solo la punta/metatarso de los pies en el borde inferior de la plataforma con rodillas casi extendidas.',
+        'Deja que el peso lleve tus puntas hacia ti hasta un estiramiento profundo y pausa 1–2 segundos.',
+        'Empuja extendiendo los tobillos con control y regresa lento a la posición estirada.'
+      ]
+    },
+    'crunches en polea alta': {
+      tip: 'S-Tier de abdomen: flexiona la columna enrollando costillas hacia la pelvis, no solo te inclines desde la cadera.',
+      steps: [
+        'Arrodíllate frente a la polea alta sosteniendo la cuerda fija a los lados de tu cabeza/sienes.',
+        'Mantén la cadera quieta y redondea la espalda llevando tus costillas hacia el pubis mientras exhalas.',
+        'Aprieta el abdomen 1 s abajo y sube en 2 s extendiendo la columna con control.'
+      ]
+    },
+    'crunches en maquina': {
+      tip: 'Concéntrate en curvar el torso acercando pecho y pelvis, evitando tirar con los brazos o flexores de cadera.',
+      steps: [
+        'Ajusta el asiento para que el eje coincida con tu zona media y sujeta las asas sin hacer fuerza con brazos.',
+        'Exhala y enrolla el tronco hacia adelante contrayendo fuerte el recto abdominal.',
+        'Vuelve lento en 2–3 s hasta estirar el abdomen sin soltar el peso entre reps.'
+      ]
+    },
+    'elevaciones de piernas colgado': {
+      tip: 'Para activar abdomen (y no solo flexores de cadera), enrolla la pelvis hacia arriba al final de cada repetición.',
+      steps: [
+        'Cuélgate firme con hombros activos y evita balancear el cuerpo antes de iniciar.',
+        'Sube las piernas (o rodillas dobladas) y continúa enrollando la pelvis hacia el pecho.',
+        'Baja lento en 2–3 s frenando por completo cualquier péndulo abajo.'
+      ]
+    },
+    'paseo del granjero': {
+      tip: 'Excelente para agarre, trapecios y estabilidad de core; camina erguido sin bambolear la cadera.',
+      steps: [
+        'Toma mancuernas o barras pesadas con espalda neutra, hombros abajo/atrás y abdomen bloqueado.',
+        'Camina a paso firme y controlado manteniendo el tronco totalmente vertical y mirada al frente.',
+        'Apoya el peso al terminar usando técnica de peso muerto, sin soltar la espalda.'
+      ]
+    }
+  };
 
   function pKey(pid, suffix) {
     return `fittracker::${pid}::${suffix}`;
@@ -43,6 +356,9 @@
     } catch (e) {
       console.error('[FitCloud] Error escribiendo localStorage:', e);
     }
+  }
+  function normName(str) {
+    return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
   }
   function isDeloadActive() {
     return Boolean(readLS('fittracker::deloadMode', false));
@@ -78,176 +394,227 @@
   }
 
   // ===================================================================
-  // 1. LIMPIEZA DE "v1.0.0" EN LA INTERFAZ VISIBLE
+  // 1. LIMPIEZA TOTAL DE "v1.0.0" + VERSIÓN REAL AL FINAL DEL DRAWER
   // ===================================================================
-  function cleanVersionLabels() {
+  function cleanAllVersionLabels() {
     document.title = 'FitTracker';
-    const targets = ['#splash-screen', '#user-select-screen', '#console-drawer'];
-    targets.forEach(sel => {
-      const root = document.querySelector(sel);
-      if (!root) return;
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-      let node;
-      while ((node = walker.nextNode())) {
-        if (/v1\.0\.\d/i.test(node.nodeValue)) {
-          node.nodeValue = node.nodeValue
-            .replace(/V1\.0\.\d\s*·\s*/gi, '')
-            .replace(/Consola\s*v1\.0\.\d/gi, 'Consola')
-            .replace(/FitTracker\s*v1\.0\.\d/gi, 'FitTracker');
-        }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement && node.parentElement.id === 'fittracker-real-version') continue;
+      if (/v1\.0\.\d/i.test(node.nodeValue)) {
+        node.nodeValue = node.nodeValue
+          .replace(/v1\.0\.\d+\s*·\s*/gi, '')
+          .replace(/·\s*v1\.0\.\d+/gi, '')
+          .replace(/\bv1\.0\.\d+\b/gi, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
       }
-    });
+    }
+
+    // Agregar versión real al final del menú lateral (pie del drawer)
+    const drawerFooter = document.querySelector('#console-drawer > div:last-child');
+    if (drawerFooter && !document.getElementById('fittracker-real-version')) {
+      const ver = document.createElement('p');
+      ver.id = 'fittracker-real-version';
+      ver.className = 'text-[10px] text-slate-500 text-center mt-2.5 font-semibold tracking-wide';
+      ver.textContent = `FitTracker ${APP_VERSION}`;
+      drawerFooter.appendChild(ver);
+    }
   }
 
   // ===================================================================
-  // 2. UI FLOTANTE DE NUBE + POP-UP "ACTUALIZAR" + BITÁCORA BETA
+  // 2. UI: NUBE ARRIBA DEL MENÚ LATERAL + BADGE "!" ROJO + MODALES
   // ===================================================================
   function injectCloudAndUpgradeUI() {
-    if (document.getElementById('fitcloud-btn')) return;
+    // A) Inyectar badge rojo "!" sobre el botón del menú (☰) en la pantalla principal
+    const menuBtn = document.querySelector('button[onclick="openConsoleDrawer()"]');
+    if (menuBtn && !document.getElementById('fitcloud-menu-badge')) {
+      menuBtn.classList.add('relative');
+      const badge = document.createElement('span');
+      badge.id = 'fitcloud-menu-badge';
+      badge.className = 'hidden absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-black items-center justify-center shadow-md shadow-rose-500/60 animate-pulse';
+      badge.textContent = '!';
+      menuBtn.appendChild(badge);
+    }
 
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = `
-      <!-- Botón flotante de estado de nube -->
-      <button id="fitcloud-btn" onclick="window.FitCloud.openModal()"
-        class="fixed bottom-20 right-3 z-[75] flex items-center gap-1.5 px-3 py-2 rounded-full bg-slate-900/95 border border-slate-700/80 shadow-xl text-xs font-bold text-slate-200 hover:bg-slate-800 active:scale-95 transition backdrop-blur">
-        <span id="fitcloud-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
-        <span id="fitcloud-label">Nube</span>
-      </button>
-
-      <!-- Pop-up "Actualizar" para Entrenado (no interrumpe ni borra datos) -->
-      <div id="fitcloud-update-popup" class="fixed top-4 left-1/2 -translate-x-1/2 z-[105] w-[92%] max-w-sm hidden">
-        <div class="bg-[#0f172a] border border-cyan-500/50 rounded-2xl p-4 shadow-2xl shadow-cyan-950/60 space-y-3">
-          <div class="flex items-start gap-3">
-            <div class="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 flex items-center justify-center shrink-0">
-              <i class="ph ph-arrows-clockwise text-lg"></i>
-            </div>
-            <div class="min-w-0">
-              <h4 class="text-sm font-extrabold text-white leading-tight">Actualización del Coach</h4>
-              <p id="fc-update-desc" class="text-[11px] text-slate-300 mt-0.5">
-                Álvaro actualizó la rutina o las fechas. Tus pesos y registros de hoy se mantendrán intactos.
-              </p>
-            </div>
-          </div>
-          <div class="flex gap-2">
-            <button onclick="window.FitCloud.dismissUpdatePopup()"
-              class="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition">
-              Después
+    // B) Tarjeta de Conexión Cloud ARRIBA de todo en el menú lateral (debajo del título FitTracker)
+    const drawer = document.getElementById('console-drawer');
+    if (drawer && !document.getElementById('fitcloud-drawer-card')) {
+      const cardWrap = document.createElement('div');
+      cardWrap.id = 'fitcloud-drawer-card-wrap';
+      cardWrap.className = 'px-4 pt-3 pb-1 border-b border-slate-800/80';
+      cardWrap.innerHTML = `
+        <div id="fitcloud-drawer-card" class="rounded-2xl p-3 border border-slate-700/80 bg-slate-900/90 space-y-2 transition-all">
+          <div class="flex items-center justify-between gap-2">
+            <button onclick="window.FitCloud.openModal()" class="flex items-center gap-2 min-w-0 text-left flex-1">
+              <span id="fitcloud-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0"></span>
+              <div class="min-w-0">
+                <p id="fitcloud-label" class="text-xs font-extrabold text-white truncate">Conectar a la nube</p>
+                <p id="fitcloud-drawer-sub" class="text-[10px] text-slate-400 truncate">Toca para iniciar sesión</p>
+              </div>
             </button>
+            <button onclick="window.FitCloud.openModal()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-200 border border-slate-700 shrink-0">
+              Ajustes
+            </button>
+          </div>
+
+          <!-- Bloque rojo de modificación recibida (solo visible cuando el Coach hizo cambios) -->
+          <div id="fitcloud-update-alert-box" class="hidden pt-2 border-t border-rose-500/35 space-y-2">
+            <p id="fc-update-desc" class="text-[11px] font-semibold text-rose-200 leading-snug">
+              Modificación recibida del Coach. Tus pesos y registros de hoy se conservan.
+            </p>
             <button id="fc-apply-update-btn" onclick="window.FitCloud.applyCoachUpdate()"
-              class="flex-1 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-500 text-white text-xs font-extrabold shadow-lg active:scale-95 transition">
-              Actualizar
+              class="w-full py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow-lg shadow-rose-900/50 active:scale-95 transition flex items-center justify-center gap-1.5">
+              <i class="ph ph-arrows-clockwise text-sm"></i> Actualizar
             </button>
           </div>
         </div>
-      </div>
+      `;
+      const drawerHeader = drawer.firstElementChild;
+      if (drawerHeader && drawerHeader.nextSibling) {
+        drawer.insertBefore(cardWrap, drawerHeader.nextSibling);
+      } else {
+        drawer.prepend(cardWrap);
+      }
+    }
 
-      <!-- Modal FitCloud -->
-      <div id="fitcloud-modal" class="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
-        <div class="w-full max-w-sm bg-[#0d1424] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
-          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div>
-              <h3 class="text-base font-extrabold text-white">FitTracker Cloud</h3>
-              <p id="fitcloud-sub" class="text-[11px] text-slate-400">Sincronización Supabase</p>
-            </div>
-            <button onclick="window.FitCloud.closeModal()" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">✕</button>
-          </div>
-
-          <!-- Vista Login -->
-          <div id="fitcloud-login-view" class="space-y-3">
-            <input id="fc-email" type="email" placeholder="Correo electrónico"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500" />
-            <input id="fc-pass" type="password" placeholder="Contraseña"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500" />
-            <button id="fc-login-btn" onclick="window.FitCloud.login()"
-              class="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-bold text-sm active:scale-95 transition">
-              Iniciar sesión
-            </button>
-            <p id="fc-error" class="text-xs text-rose-400 hidden text-center"></p>
-          </div>
-
-          <!-- Vista Conectado -->
-          <div id="fitcloud-connected-view" class="hidden space-y-2.5">
-            <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs space-y-1">
-              <div class="flex justify-between gap-2">
-                <span class="text-slate-400">Usuario:</span>
-                <span id="fc-user-name" class="font-bold text-white truncate">--</span>
+    // C) Modales FitCloud y Bitácora Beta
+    if (!document.getElementById('fitcloud-modal')) {
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = `
+        <div id="fitcloud-modal" class="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
+          <div class="w-full max-w-sm bg-[#0d1424] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 class="text-base font-extrabold text-white">FitTracker Cloud</h3>
+                <p id="fitcloud-sub" class="text-[11px] text-slate-400">Sincronización Supabase</p>
               </div>
-              <div class="flex justify-between">
-                <span class="text-slate-400">Rol:</span>
-                <span id="fc-user-role" class="font-bold text-cyan-400 uppercase">--</span>
-              </div>
-              <div class="flex justify-between">
-                <span class="text-slate-400">Estado:</span>
-                <span id="fc-sync-status" class="font-semibold text-emerald-400">En línea · Realtime</span>
-              </div>
+              <button onclick="window.FitCloud.closeModal()" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">✕</button>
             </div>
 
-            <button onclick="window.FitCloud.pullFromCloud(true)"
-              class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition">
-              ↓ Descargar datos desde la nube
-            </button>
+            <div id="fitcloud-login-view" class="space-y-3">
+              <input id="fc-email" type="email" placeholder="Correo electrónico"
+                class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              <input id="fc-pass" type="password" placeholder="Contraseña"
+                class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500" />
+              <button id="fc-login-btn" onclick="window.FitCloud.login()"
+                class="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-bold text-sm active:scale-95 transition">
+                Iniciar sesión
+              </button>
+              <p id="fc-error" class="text-xs text-rose-400 hidden text-center"></p>
+            </div>
 
-            <button onclick="window.FitCloud.pushLocalToCloud(true)"
-              class="w-full py-2.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 font-bold text-xs border border-blue-500/40 transition">
-              ↑ Subir respaldo local a la nube (Migrar)
-            </button>
+            <div id="fitcloud-connected-view" class="hidden space-y-2.5">
+              <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs space-y-1">
+                <div class="flex justify-between gap-2">
+                  <span class="text-slate-400">Usuario:</span>
+                  <span id="fc-user-name" class="font-bold text-white truncate">--</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-slate-400">Rol:</span>
+                  <span id="fc-user-role" class="font-bold text-cyan-400 uppercase">--</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-slate-400">Estado:</span>
+                  <span id="fc-sync-status" class="font-semibold text-emerald-400">En línea · Realtime</span>
+                </div>
+              </div>
 
-            <p id="fc-sync-msg" class="text-xs text-center hidden break-words p-2.5 rounded-xl bg-slate-900 border border-slate-800"></p>
+              <button onclick="window.FitCloud.pullFromCloud(true)"
+                class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition">
+                ↓ Descargar datos desde la nube
+              </button>
 
-            <button onclick="window.FitCloud.logout()"
-              class="w-full py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/50 text-rose-300 font-bold text-xs border border-rose-800/50 transition">
-              Cerrar sesión
-            </button>
+              <button onclick="window.FitCloud.pushLocalToCloud(true)"
+                class="w-full py-2.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 font-bold text-xs border border-blue-500/40 transition">
+                ↑ Subir respaldo local a la nube (Migrar)
+              </button>
+
+              <p id="fc-sync-msg" class="text-xs text-center hidden break-words p-2.5 rounded-xl bg-slate-900 border border-slate-800"></p>
+
+              <button onclick="window.FitCloud.logout()"
+                class="w-full py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/50 text-rose-300 font-bold text-xs border border-rose-800/50 transition">
+                Cerrar sesión
+              </button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <!-- Modal Bitácora Beta Test -->
-      <div id="beta-notes-modal" class="fixed inset-0 z-[95] bg-slate-950/85 backdrop-blur-sm hidden items-center justify-center p-4">
-        <div class="w-full max-w-md bg-[#0d1424] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
-          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div>
-              <h3 class="text-base font-extrabold text-white">Bitácora Beta Test</h3>
-              <p class="text-[11px] text-slate-400">Anota bugs o ideas rápidas entre series</p>
+        <div id="beta-notes-modal" class="fixed inset-0 z-[95] bg-slate-950/85 backdrop-blur-sm hidden items-center justify-center p-4">
+          <div class="w-full max-w-md bg-[#0d1424] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 class="text-base font-extrabold text-white">Bitácora Beta Test</h3>
+                <p class="text-[11px] text-slate-400">Anota bugs o ideas rápidas entre series</p>
+              </div>
+              <button onclick="window.FitCloud.closeBetaModal()" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">✕</button>
             </div>
-            <button onclick="window.FitCloud.closeBetaModal()" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center">✕</button>
-          </div>
-          <div class="flex gap-2">
-            <select id="beta-note-cat" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-white outline-none">
-              <option value="Bug">🐛 Bug</option>
-              <option value="UX">✨ UX</option>
-              <option value="Idea">💡 Idea</option>
-            </select>
-            <input id="beta-note-input" type="text" placeholder="Ej: Botón de descanso muy pequeño..."
-              class="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-cyan-500" />
-            <button onclick="window.FitCloud.addBetaNote()" class="px-3.5 py-2 rounded-xl bg-cyan-600 text-white text-xs font-bold active:scale-95">
-              +
-            </button>
-          </div>
-          <div id="beta-notes-list" class="max-h-56 overflow-y-auto space-y-2 text-xs"></div>
-          <div class="flex gap-2 pt-1">
-            <button onclick="window.FitCloud.copyBetaNotes()" class="flex-1 py-2.5 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs font-bold">
-              Copiar todas
-            </button>
-            <button onclick="window.FitCloud.clearBetaNotes()" class="py-2.5 px-3 rounded-xl bg-slate-800 text-slate-400 text-xs font-bold">
-              Limpiar
-            </button>
+            <div class="flex gap-2">
+              <select id="beta-note-cat" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-white outline-none">
+                <option value="Bug">🐛 Bug</option>
+                <option value="UX">✨ UX</option>
+                <option value="Idea">💡 Idea</option>
+              </select>
+              <input id="beta-note-input" type="text" placeholder="Ej: Ajustar tiempo de descanso..."
+                class="flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-cyan-500" />
+              <button onclick="window.FitCloud.addBetaNote()" class="px-3.5 py-2 rounded-xl bg-cyan-600 text-white text-xs font-bold active:scale-95">
+                +
+              </button>
+            </div>
+            <div id="beta-notes-list" class="max-h-56 overflow-y-auto space-y-2 text-xs"></div>
+            <div class="flex gap-2 pt-1">
+              <button onclick="window.FitCloud.copyBetaNotes()" class="flex-1 py-2.5 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs font-bold">
+                Copiar todas
+              </button>
+              <button onclick="window.FitCloud.clearBetaNotes()" class="py-2.5 px-3 rounded-xl bg-slate-800 text-slate-400 text-xs font-bold">
+                Limpiar
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-    `;
-    document.body.appendChild(wrapper);
+      `;
+      document.body.appendChild(wrapper);
+    }
   }
 
   function injectDrawerAndHeaderUpgrades() {
-    // 1) Renombrar botón del menú lateral a "Enviar Cambios" (solo fechas)
+    // 1) Quitar botón "Guía Nippard" de la cabecera principal
+    const headerNippardBtn = document.querySelector('#app-shell header button[onclick="openLibraryModal()"]');
+    if (headerNippardBtn) headerNippardBtn.classList.add('hidden');
+
+    // 2) Quitar botón "Cargar plan enviado por Coach" del menú lateral
+    const importPlanBtn = document.getElementById('btn-trainee-import-plan');
+    if (importPlanBtn) importPlanBtn.classList.add('hidden');
+
+    // 3) Renombrar botón de Coach a "Enviar Cambios" (solo fechas)
     const exportBtn = document.getElementById('btn-coach-export-plan');
     if (exportBtn) {
       exportBtn.innerHTML = `<i class="ph ph-calendar-check text-base"></i> Enviar Cambios`;
     }
 
-    // 2) Agregar Modo Deload + Bitácora Beta en la Consola Lateral
+    // 4) Agregar "Guía Nippard" + Modo Deload + Bitácora Beta en el menú lateral
     const drawerNav = document.querySelector('#console-drawer nav');
+    if (drawerNav && !document.getElementById('ft-nippard-drawer-btn')) {
+      const schedBtn = document.getElementById('nav-console-schedule');
+      const nipBtn = document.createElement('button');
+      nipBtn.id = 'ft-nippard-drawer-btn';
+      nipBtn.setAttribute('onclick', 'closeConsoleDrawer(); openLibraryModal();');
+      nipBtn.className = 'w-full px-3.5 py-3 rounded-2xl text-sm font-bold flex items-center gap-3 transition text-left text-slate-300 hover:bg-slate-800/70 border border-transparent';
+      nipBtn.innerHTML = `
+        <i class="ph ph-books text-xl text-purple-400"></i>
+        <div>
+          <span class="block leading-tight">Guía Nippard</span>
+          <span class="text-[11px] font-normal text-slate-400">Biblioteca S-Tier y A-Tier</span>
+        </div>
+      `;
+      if (schedBtn && schedBtn.nextSibling) {
+        schedBtn.parentNode.insertBefore(nipBtn, schedBtn.nextSibling);
+      } else {
+        drawerNav.appendChild(nipBtn);
+      }
+    }
+
     if (drawerNav && !document.getElementById('ft-upgrades-drawer-box')) {
       const box = document.createElement('div');
       box.id = 'ft-upgrades-drawer-box';
@@ -267,7 +634,7 @@
       updateDeloadUI();
     }
 
-    // 3) Atajo de Coach en la cabecera (Álv / Ari)
+    // 5) Atajo de Coach en la cabecera (Álv / Ari)
     const headerRight = document.querySelector('#app-shell header .flex.items-center.gap-1\\.5.shrink-0');
     if (headerRight && !document.getElementById('header-coach-quick-switch')) {
       const sw = document.createElement('div');
@@ -278,38 +645,59 @@
         <button id="hq-ari" onclick="adminSwitchViewingProfile('ariel')" class="px-2 py-1 rounded-lg text-[10px] font-extrabold transition">Ari</button>
       `;
       headerRight.prepend(sw);
-      syncCoachHeaderSwitcher();
     }
+
+    syncRoleBasedUI();
   }
 
-  function syncCoachHeaderSwitcher() {
-    const sw = document.getElementById('header-coach-quick-switch');
-    if (!sw) return;
+  function syncRoleBasedUI() {
     const isAdm = typeof isAdminSession !== 'undefined' && isAdminSession;
     const pid = typeof viewingProfileId !== 'undefined' ? viewingProfileId : 'alvaro';
-    if (isAdm) {
-      sw.classList.remove('hidden');
-      sw.classList.add('flex');
-      const bAlv = document.getElementById('hq-alv');
-      const bAri = document.getElementById('hq-ari');
-      if (bAlv && bAri) {
-        bAlv.className = pid === 'alvaro'
-          ? 'px-2 py-1 rounded-lg text-[10px] font-extrabold bg-blue-600 text-white'
-          : 'px-2 py-1 rounded-lg text-[10px] font-extrabold text-slate-400';
-        bAri.className = pid === 'ariel'
-          ? 'px-2 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-600 text-white'
-          : 'px-2 py-1 rounded-lg text-[10px] font-extrabold text-slate-400';
+
+    // Switcher de cabecera solo para Coach
+    const sw = document.getElementById('header-coach-quick-switch');
+    if (sw) {
+      if (isAdm) {
+        sw.classList.remove('hidden');
+        sw.classList.add('flex');
+        const bAlv = document.getElementById('hq-alv');
+        const bAri = document.getElementById('hq-ari');
+        if (bAlv && bAri) {
+          bAlv.className = pid === 'alvaro'
+            ? 'px-2 py-1 rounded-lg text-[10px] font-extrabold bg-blue-600 text-white'
+            : 'px-2 py-1 rounded-lg text-[10px] font-extrabold text-slate-400';
+          bAri.className = pid === 'ariel'
+            ? 'px-2 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-600 text-white'
+            : 'px-2 py-1 rounded-lg text-[10px] font-extrabold text-slate-400';
+        }
+      } else {
+        sw.classList.add('hidden');
+        sw.classList.remove('flex');
       }
-    } else {
-      sw.classList.add('hidden');
-      sw.classList.remove('flex');
+    }
+
+    // Sección "Sincronización Coach" del menú lateral: oculta para entrenado (usa la nube arriba)
+    const exportBtn = document.getElementById('btn-coach-export-plan');
+    if (exportBtn && exportBtn.parentElement) {
+      exportBtn.parentElement.classList.toggle('hidden', !isAdm);
+    }
+
+    // Analíticas: Exportar visible SIEMPRE (también para Ariel); Importar solo para Coach/Admin
+    const importBtn = document.querySelector('#view-analytics button[onclick*="import-file"]');
+    if (importBtn) {
+      importBtn.classList.toggle('hidden', !isAdm);
+      const descP = importBtn.closest('.border-dashed')?.querySelector('p');
+      if (descP) {
+        descP.textContent = isAdm
+          ? 'Exporta o importa el historial completo, superseries, Setup Memos y días de este perfil.'
+          : 'Descarga tu historial completo en formato JSON para revisarlo en casa o cruzarlo con tus otras apps.';
+      }
     }
   }
 
   function updateDeloadUI() {
     const pill = document.getElementById('deload-pill');
-    const btn = document.getElementById('btn-toggle-deload');
-    if (!pill || !btn) return;
+    if (!pill) return;
     const on = isDeloadActive();
     pill.textContent = on ? 'ON' : 'OFF';
     pill.className = on
@@ -318,39 +706,69 @@
   }
 
   function updateCloudUI() {
+    const card = document.getElementById('fitcloud-drawer-card');
     const dot = document.getElementById('fitcloud-dot');
     const label = document.getElementById('fitcloud-label');
+    const sub = document.getElementById('fitcloud-drawer-sub');
+    const alertBox = document.getElementById('fitcloud-update-alert-box');
+    const menuBadge = document.getElementById('fitcloud-menu-badge');
     const loginView = document.getElementById('fitcloud-login-view');
     const connView = document.getElementById('fitcloud-connected-view');
-    if (!dot || !label) return;
+    if (!dot || !label || !card) return;
 
-    if (currentUser && currentProfile) {
-      dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400';
-      label.textContent = currentProfile.full_name;
-      loginView.classList.add('hidden');
-      connView.classList.remove('hidden');
-      document.getElementById('fc-user-name').textContent = `${currentProfile.full_name} (${currentUser.email})`;
-      document.getElementById('fc-user-role').textContent = currentProfile.role;
+    if (pendingCoachUpdate) {
+      // Estado ROJO de notificación
+      card.className = 'rounded-2xl p-3 border border-rose-500/70 bg-rose-950/60 space-y-2 transition-all shadow-lg shadow-rose-950/50';
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0';
+      label.textContent = 'Modificación recibida';
+      if (sub) sub.textContent = 'Pulsa Actualizar para aplicar cambios';
+      if (alertBox) alertBox.classList.remove('hidden');
+      const desc = document.getElementById('fc-update-desc');
+      if (desc) desc.textContent = pendingUpdateMessage;
+      if (menuBadge) {
+        menuBadge.classList.remove('hidden');
+        menuBadge.classList.add('flex');
+      }
     } else {
-      dot.className = 'w-2 h-2 rounded-full bg-amber-400';
-      label.textContent = 'Conectar';
-      loginView.classList.remove('hidden');
-      connView.classList.add('hidden');
+      if (alertBox) alertBox.classList.add('hidden');
+      if (menuBadge) {
+        menuBadge.classList.add('hidden');
+        menuBadge.classList.remove('flex');
+      }
+      card.className = 'rounded-2xl p-3 border border-slate-700/80 bg-slate-900/90 space-y-2 transition-all';
+
+      if (currentUser && currentProfile) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400 shrink-0';
+        label.textContent = `${currentProfile.full_name} · En línea`;
+        if (sub) sub.textContent = `Nube activa (${currentProfile.role})`;
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0';
+        label.textContent = 'Conectar a la nube';
+        if (sub) sub.textContent = 'Toca para iniciar sesión';
+      }
+    }
+
+    if (loginView && connView) {
+      if (currentUser && currentProfile) {
+        loginView.classList.add('hidden');
+        connView.classList.remove('hidden');
+        document.getElementById('fc-user-name').textContent = `${currentProfile.full_name} (${currentUser.email})`;
+        document.getElementById('fc-user-role').textContent = currentProfile.role;
+      } else {
+        loginView.classList.remove('hidden');
+        connView.classList.add('hidden');
+      }
     }
   }
 
   // ===================================================================
-  // 3. SINCRONIZACIÓN COACH -> ARIEL (ESTRUCTURA Y FECHAS SIN BORRAR PESOS)
+  // 3. SINCRONIZACIÓN COACH -> ARIEL + DETECCIÓN AL DESBLOQUEAR
   // ===================================================================
   async function loadTraineeProfile() {
     if (!sb || !currentUser || !currentProfile) return;
     if (currentProfile.role !== 'coach' && currentProfile.role !== 'superadmin') return;
     try {
-      const { data } = await sb
-        .from('profiles')
-        .select('*')
-        .eq('coach_id', currentUser.id)
-        .limit(1);
+      const { data } = await sb.from('profiles').select('*').eq('coach_id', currentUser.id).limit(1);
       if (data && data.length > 0) traineeProfile = data[0];
     } catch (e) {
       console.warn('[FitCloud] No se pudo obtener perfil de entrenado:', e);
@@ -359,21 +777,17 @@
 
   function findMatchingArielSlot(baseExerciseName) {
     if (typeof BASE_ROUTINES === 'undefined' || !BASE_ROUTINES.ariel) return null;
-    const normTarget = typeof normalizeText === 'function'
-      ? normalizeText(baseExerciseName)
-      : String(baseExerciseName || '').toLowerCase().trim();
+    const target = normName(baseExerciseName);
     const arielCustom = readLS(pKey('ariel', 'templateItems'), {});
     for (const tpl of BASE_ROUTINES.ariel) {
       const items = arielCustom[tpl.templateId] || tpl.items || [];
       for (const item of items) {
         if (item.isSuperset && item.subExercises) {
           for (const sub of item.subExercises) {
-            const normSub = typeof normalizeText === 'function' ? normalizeText(sub.name) : sub.name.toLowerCase();
-            if (normSub === normTarget) return sub.id;
+            if (normName(sub.name) === target) return sub.id;
           }
-        } else if (item.name) {
-          const normItem = typeof normalizeText === 'function' ? normalizeText(item.name) : item.name.toLowerCase();
-          if (normItem === normTarget) return item.id;
+        } else if (item.name && normName(item.name) === target) {
+          return item.id;
         }
       }
     }
@@ -442,8 +856,7 @@
         if (error) throw error;
       }
 
-      const weekEntries = Object.entries(weeklySched || {});
-      for (const [weekDate, activeDays] of weekEntries) {
+      for (const [weekDate, activeDays] of Object.entries(weeklySched || {})) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(weekDate)) continue;
         await sb.from('weekly_schedules').delete().eq('user_id', aUid).eq('week_start_date', weekDate);
         const { error } = await sb.from('weekly_schedules').insert({
@@ -461,12 +874,45 @@
     }
   }
 
-  // Aplicar cambio de cantidad de series SIN perder datos que Ariel ya haya llenado
+  // Chequeo silencioso al abrir o desbloquear la app (para cambios hechos mientras Ariel estaba offline)
+  async function checkPendingCoachUpdates() {
+    if (!sb || !currentUser || !currentProfile || currentProfile.role !== 'trainee' || !navigator.onLine) return;
+    try {
+      const uid = currentUser.id;
+      const lastSeen = readLS(pKey(activeLocalPid, 'lastCoachSyncTs'), 0);
+
+      const [tplRes, schedRes] = await Promise.all([
+        sb.from('routine_templates').select('updated_at, updated_by').eq('user_id', uid),
+        sb.from('weekly_schedules').select('updated_at, updated_by').eq('user_id', uid)
+      ]);
+
+      let newestCoachTs = 0;
+      const allRows = [...(tplRes.data || []), ...(schedRes.data || [])];
+      allRows.forEach(r => {
+        if (r.updated_by && r.updated_by !== uid && r.updated_at) {
+          const ts = Date.parse(r.updated_at);
+          if (ts > newestCoachTs) newestCoachTs = ts;
+        }
+      });
+
+      if (newestCoachTs > lastSeen) {
+        triggerCoachUpdateAlert('Modificación recibida del Coach. Pulsa Actualizar para cargar los cambios sin perder tus pesos de hoy.');
+      }
+    } catch (e) {
+      console.warn('[FitCloud] Chequeo de actualizaciones omitido:', e);
+    }
+  }
+
+  function triggerCoachUpdateAlert(msg) {
+    pendingCoachUpdate = true;
+    pendingUpdateMessage = msg || 'Modificación recibida del Coach. Pulsa Actualizar para aplicar.';
+    updateCloudUI();
+  }
+
   function syncSetCountSafelyInMemory(exName, targetCount) {
     if (typeof activeExerciseInputs === 'undefined' || !targetCount || targetCount < 1) return;
     Object.keys(activeExerciseInputs).forEach(key => {
-      const parts = key.split('::');
-      if (parts[1] !== exName) return;
+      if (key.split('::')[1] !== exName) return;
       const arr = activeExerciseInputs[key];
       if (!Array.isArray(arr)) return;
       while (arr.length < targetCount) {
@@ -475,14 +921,12 @@
       }
       while (arr.length > targetCount) {
         const tail = arr[arr.length - 1];
-        // Nunca borrar una serie que Ariel ya llenó o marcó como hecha
         if (tail && (tail.done || (tail.reps !== '' && tail.reps !== undefined))) break;
         arr.pop();
       }
     });
   }
 
-  // Descargar SOLO estructura de rutina y fechas (NUNCA pisa training_logs ni inputs actuales)
   async function applyCoachUpdateSafely() {
     if (!sb || !currentUser || !currentProfile) return;
     const btn = document.getElementById('fc-apply-update-btn');
@@ -496,31 +940,24 @@
         sb.from('routine_templates').select('*').eq('user_id', uid),
         sb.from('weekly_schedules').select('*').eq('user_id', uid)
       ]);
-
       if (tplRes.error) throw tplRes.error;
       if (schedRes.error) throw schedRes.error;
 
-      // 1) Aplicar plantillas, swaps y cantidad de series sin tocar logs ni pesos
       if (tplRes.data && tplRes.data.length > 0) {
         const newTpls = readLS(pKey(pid, 'templateItems'), {});
         let newSwaps = readLS(pKey(pid, 'swaps'), {});
         let newSetCounts = getCoachSetCounts(pid);
 
         tplRes.data.forEach(t => {
-          if (t.template_id === '__swaps__') {
-            newSwaps = { ...newSwaps, ...(t.swaps || {}) };
-          } else if (t.template_id === '__coach_live__') {
-            newSetCounts = { ...newSetCounts, ...(t.swaps || {}) };
-          } else {
-            newTpls[t.template_id] = t.items || [];
-          }
+          if (t.template_id === '__swaps__') newSwaps = { ...newSwaps, ...(t.swaps || {}) };
+          else if (t.template_id === '__coach_live__') newSetCounts = { ...newSetCounts, ...(t.swaps || {}) };
+          else newTpls[t.template_id] = t.items || [];
         });
 
         writeLS(pKey(pid, 'templateItems'), newTpls);
         writeLS(pKey(pid, 'swaps'), newSwaps);
         setCoachSetCounts(pid, newSetCounts);
 
-        // Actualizar variables vivas en memoria si está en su perfil
         if (typeof viewingProfileId !== 'undefined' && viewingProfileId === pid) {
           if (typeof customTemplateItems !== 'undefined') customTemplateItems = newTpls;
           if (typeof exerciseSwaps !== 'undefined') exerciseSwaps = newSwaps;
@@ -530,37 +967,34 @@
         }
       }
 
-      // 2) Aplicar fechas (Cambio de días)
       if (schedRes.data && schedRes.data.length > 0) {
         const weekly = readLS(pKey(pid, 'weeklySchedule'), {});
         schedRes.data.forEach(s => {
-          if (s.week_start_date === null && s.active_days) {
-            writeLS(pKey(pid, 'permSchedule'), s.active_days);
-          } else if (s.week_start_date && s.active_days) {
-            weekly[s.week_start_date] = s.active_days;
-          }
+          if (s.week_start_date === null && s.active_days) writeLS(pKey(pid, 'permSchedule'), s.active_days);
+          else if (s.week_start_date && s.active_days) weekly[s.week_start_date] = s.active_days;
         });
         writeLS(pKey(pid, 'weeklySchedule'), weekly);
       }
 
+      writeLS(pKey(pid, 'lastCoachSyncTs'), Date.now());
       pendingCoachUpdate = false;
-      const popup = document.getElementById('fitcloud-update-popup');
-      if (popup) popup.classList.add('hidden');
+      updateCloudUI();
 
+      if (typeof closeConsoleDrawer === 'function') closeConsoleDrawer();
       if (typeof renderDaySelector === 'function') renderDaySelector();
       if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
 
       notify('¡Rutina actualizada! Tus pesos y series de hoy siguen intactos.');
     } catch (err) {
-      console.error('[FitCloud] Error aplicando actualización del Coach:', err);
+      console.error('[FitCloud] Error aplicando actualización:', err);
       notify(`No se pudo actualizar: ${err.message}`, true);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Actualizar'; }
+      if (btn) { btn.disabled = false; btn.innerHTML = `<i class="ph ph-arrows-clockwise text-sm"></i> Actualizar`; }
     }
   }
 
   // ===================================================================
-  // 4. PUSH / PULL COMPLETO DE RESPALDO CON SUPABASE
+  // 4. PUSH / PULL COMPLETO CON SUPABASE
   // ===================================================================
   async function pushLocalToCloud(showFeedback = false) {
     if (!sb || !currentUser || !currentProfile || isSyncing) return;
@@ -569,22 +1003,17 @@
       const uid = currentUser.id;
       const pid = activeLocalPid;
 
-      // 1) Training logs (deduplicados)
       const logs = readLS(pKey(pid, 'logs'), []);
       if (logs.length > 0) {
         const logMap = new Map();
         logs.forEach(l => {
           if (!l || !l.date || !l.exercise) return;
-          const dateStr = String(l.date).trim();
+          const d = String(l.date).trim();
           const slot = String(l.slotId || '');
-          const exName = String(l.exercise).trim();
-          logMap.set(`${dateStr}::${slot}::${exName}`, {
-            user_id: uid,
-            log_date: dateStr,
-            slot_id: slot,
-            exercise_name: exName,
-            sets: l.sets || [],
-            updated_at: new Date().toISOString()
+          const ex = String(l.exercise).trim();
+          logMap.set(`${d}::${slot}::${ex}`, {
+            user_id: uid, log_date: d, slot_id: slot, exercise_name: ex,
+            sets: l.sets || [], updated_at: new Date().toISOString()
           });
         });
         const rows = Array.from(logMap.values());
@@ -596,38 +1025,31 @@
         }
       }
 
-      // 2) Readiness logs
       const readiness = readLS(pKey(pid, 'readiness'), {});
       const rEntries = Object.entries(readiness);
       if (rEntries.length > 0) {
-        const rows = rEntries
-          .filter(([date, r]) => date && r)
-          .map(([date, r]) => ({
-            user_id: uid,
-            log_date: String(date).trim(),
-            sleep: Number(r.sleep) || 7,
-            stress: Math.min(5, Math.max(1, parseInt(r.stress ?? r.energy, 10) || 2)),
-            doms: Math.min(5, Math.max(1, parseInt(r.doms, 10) || 2)),
-            score: Math.min(100, Math.max(0, parseInt(r.score, 10) || 80))
-          }));
+        const rows = rEntries.filter(([d, r]) => d && r).map(([d, r]) => ({
+          user_id: uid,
+          log_date: String(d).trim(),
+          sleep: Number(r.sleep) || 7,
+          stress: Math.min(5, Math.max(1, parseInt(r.stress ?? r.energy, 10) || 2)),
+          doms: Math.min(5, Math.max(1, parseInt(r.doms, 10) || 2)),
+          score: Math.min(100, Math.max(0, parseInt(r.score, 10) || 80))
+        }));
         if (rows.length > 0) {
-          const { error } = await sb.from('readiness_logs').upsert(rows, {
-            onConflict: 'user_id,log_date'
-          });
+          const { error } = await sb.from('readiness_logs').upsert(rows, { onConflict: 'user_id,log_date' });
           if (error) throw error;
         }
       }
 
-      // 3) Body logs (deduplicados)
       const bodyLogs = readLS(pKey(pid, 'bodyLogs'), []);
       if (bodyLogs.length > 0) {
         const bodyMap = new Map();
         bodyLogs.forEach(b => {
           if (!b || !b.date) return;
-          const dateStr = String(b.date).trim();
-          bodyMap.set(dateStr, {
-            user_id: uid,
-            log_date: dateStr,
+          const d = String(b.date).trim();
+          bodyMap.set(d, {
+            user_id: uid, log_date: d,
             weight_kg: b.weight ? Number(b.weight) : null,
             kcal: (b.kcal || b.calories) ? parseInt(b.kcal || b.calories, 10) : null,
             photo_url: b.photoUrl || null
@@ -635,21 +1057,17 @@
         });
         const rows = Array.from(bodyMap.values());
         if (rows.length > 0) {
-          const { error } = await sb.from('body_logs').upsert(rows, {
-            onConflict: 'user_id,log_date'
-          });
+          const { error } = await sb.from('body_logs').upsert(rows, { onConflict: 'user_id,log_date' });
           if (error) throw error;
         }
       }
 
-      // 4) LISS logs
       const lissLogs = readLS(pKey(pid, 'lissLogs'), []);
       for (const l of lissLogs) {
         if (!l || !l.date) continue;
         await sb.from('liss_logs').delete().eq('user_id', uid).eq('log_date', l.date);
         const { error } = await sb.from('liss_logs').insert({
-          user_id: uid,
-          log_date: l.date,
+          user_id: uid, log_date: l.date,
           duration_min: parseInt(l.duration, 10) || 20,
           incline: Number(l.incline) || 0,
           speed: Number(l.speed) || 0,
@@ -658,57 +1076,37 @@
         if (error) throw error;
       }
 
-      // 5) Setup memos e imágenes
       const memos = readLS(pKey(pid, 'setupMemos'), {});
       const imgs = readLS(pKey(pid, 'exerciseImages'), {});
       const exNames = new Set([...Object.keys(memos), ...Object.keys(imgs)]);
       if (exNames.size > 0) {
         const rows = [...exNames].map(name => ({
-          user_id: uid,
-          exercise_name: name,
-          setup_memo: memos[name] || '',
-          custom_image_url: imgs[name] || '',
+          user_id: uid, exercise_name: name,
+          setup_memo: memos[name] || '', custom_image_url: imgs[name] || '',
           updated_at: new Date().toISOString()
         }));
-        const { error } = await sb.from('user_exercise_prefs').upsert(rows, {
-          onConflict: 'user_id,exercise_name'
-        });
+        const { error } = await sb.from('user_exercise_prefs').upsert(rows, { onConflict: 'user_id,exercise_name' });
         if (error) throw error;
       }
 
-      // 6) Plantillas y Swaps
       const templateItems = readLS(pKey(pid, 'templateItems'), {});
       const swaps = readLS(pKey(pid, 'swaps'), {});
       const tplRows = Object.entries(templateItems).map(([tplId, items]) => ({
-        user_id: uid,
-        template_id: tplId,
-        items: items || [],
-        swaps: {},
-        updated_by: uid,
-        updated_at: new Date().toISOString()
+        user_id: uid, template_id: tplId, items: items || [], swaps: {},
+        updated_by: uid, updated_at: new Date().toISOString()
       }));
       tplRows.push({
-        user_id: uid,
-        template_id: '__swaps__',
-        items: [],
-        swaps: swaps || {},
-        updated_by: uid,
-        updated_at: new Date().toISOString()
+        user_id: uid, template_id: '__swaps__', items: [], swaps: swaps || {},
+        updated_by: uid, updated_at: new Date().toISOString()
       });
-      const { error: tplErr } = await sb.from('routine_templates').upsert(tplRows, {
-        onConflict: 'user_id,template_id'
-      });
+      const { error: tplErr } = await sb.from('routine_templates').upsert(tplRows, { onConflict: 'user_id,template_id' });
       if (tplErr) throw tplErr;
 
-      // 7) Horario permanente y semanal
       const permSched = readLS(pKey(pid, 'permSchedule'), null);
       if (permSched) {
         await sb.from('weekly_schedules').delete().eq('user_id', uid).is('week_start_date', null);
         const { error: schedErr } = await sb.from('weekly_schedules').insert({
-          user_id: uid,
-          week_start_date: null,
-          active_days: permSched,
-          updated_by: uid
+          user_id: uid, week_start_date: null, active_days: permSched, updated_by: uid
         });
         if (schedErr) throw schedErr;
       }
@@ -744,10 +1142,8 @@
 
       if (logsRes.data && logsRes.data.length > 0) {
         writeLS(pKey(pid, 'logs'), logsRes.data.map(r => ({
-          date: r.log_date,
-          ...(r.slot_id ? { slotId: r.slot_id } : {}),
-          exercise: r.exercise_name,
-          sets: r.sets || []
+          date: r.log_date, ...(r.slot_id ? { slotId: r.slot_id } : {}),
+          exercise: r.exercise_name, sets: r.sets || []
         })));
       }
       if (readRes.data && readRes.data.length > 0) {
@@ -759,23 +1155,17 @@
       }
       if (bodyRes.data && bodyRes.data.length > 0) {
         writeLS(pKey(pid, 'bodyLogs'), bodyRes.data.map(b => ({
-          date: b.log_date,
-          weight: b.weight_kg ? Number(b.weight_kg) : null,
-          kcal: b.kcal || null
+          date: b.log_date, weight: b.weight_kg ? Number(b.weight_kg) : null, kcal: b.kcal || null
         })));
       }
       if (lissRes.data && lissRes.data.length > 0) {
         writeLS(pKey(pid, 'lissLogs'), lissRes.data.map(l => ({
-          date: l.log_date,
-          duration: l.duration_min,
-          incline: Number(l.incline),
-          speed: Number(l.speed),
-          distanceKm: Number(l.distance_km)
+          date: l.log_date, duration: l.duration_min, incline: Number(l.incline),
+          speed: Number(l.speed), distanceKm: Number(l.distance_km)
         })));
       }
       if (prefsRes.data && prefsRes.data.length > 0) {
-        const memos = {};
-        const imgs = {};
+        const memos = {}, imgs = {};
         prefsRes.data.forEach(p => {
           if (p.setup_memo) memos[p.exercise_name] = p.setup_memo;
           if (p.custom_image_url) imgs[p.exercise_name] = p.custom_image_url;
@@ -785,8 +1175,7 @@
       }
       if (tplRes.data && tplRes.data.length > 0) {
         const tplItems = {};
-        let swaps = {};
-        let setCounts = {};
+        let swaps = {}, setCounts = {};
         tplRes.data.forEach(t => {
           if (t.template_id === '__swaps__') swaps = t.swaps || {};
           else if (t.template_id === '__coach_live__') setCounts = t.swaps || {};
@@ -805,6 +1194,7 @@
         writeLS(pKey(pid, 'weeklySchedule'), weekly);
       }
 
+      writeLS(pKey(pid, 'lastCoachSyncTs'), Date.now());
       if (reloadAfter) {
         notify('Datos descargados. Actualizando vista...');
         setTimeout(() => location.reload(), 900);
@@ -818,46 +1208,33 @@
   }
 
   // ===================================================================
-  // 5. REALTIME (POP-UP "ACTUALIZAR" PARA ENTRENADO)
+  // 5. REALTIME (ENCIENDE "!" ROJO EN PANTALLA + TARJETA ROJA EN MENÚ)
   // ===================================================================
-  function showCoachUpdatePopup(detailText) {
-    pendingCoachUpdate = true;
-    const popup = document.getElementById('fitcloud-update-popup');
-    const desc = document.getElementById('fc-update-desc');
-    if (desc && detailText) desc.textContent = detailText;
-    if (popup) popup.classList.remove('hidden');
-  }
-
   function subscribeRealtime() {
     if (!sb || realtimeChannel || !currentUser) return;
     realtimeChannel = sb
       .channel('fittracker-live-sync')
       .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'routine_templates',
+        event: '*', schema: 'public', table: 'routine_templates',
         filter: `user_id=eq.${currentUser.id}`
       }, (payload) => {
-        // Si el cambio vino del Coach (no de mí mismo), mostrar pop-up "Actualizar"
         if (payload?.new?.updated_by && payload.new.updated_by !== currentUser.id) {
-          showCoachUpdatePopup('Tu Coach modificó un ejercicio, serie o superserie. Pulsa Actualizar para cargarlo sin perder tus pesos de hoy.');
+          triggerCoachUpdateAlert('Modificación recibida: tu Coach ajustó un ejercicio, serie o superserie. Pulsa Actualizar para cargarlo sin perder tus pesos.');
         }
       })
       .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'weekly_schedules',
+        event: '*', schema: 'public', table: 'weekly_schedules',
         filter: `user_id=eq.${currentUser.id}`
       }, (payload) => {
         if (payload?.new?.updated_by && payload.new.updated_by !== currentUser.id) {
-          showCoachUpdatePopup('Tu Coach actualizó los días de entrenamiento de la semana. Pulsa Actualizar para aplicar las fechas.');
+          triggerCoachUpdateAlert('Modificación recibida: tu Coach actualizó los días de entrenamiento. Pulsa Actualizar para aplicar las fechas.');
         }
       })
       .subscribe();
   }
 
   // ===================================================================
-  // 6. MEJORAS DE ANALÍTICAS (FILTRO POR MÚSCULO + DESGLOSE + SERIES SEMANALES)
+  // 6. ANALÍTICAS ORDENADAS + SERIES SEMANALES + DESGLOSE POR MÚSCULO
   // ===================================================================
   function getLast7DaysSetsByMuscle() {
     if (typeof trainingLogs === 'undefined' || typeof getMuscleForExercise !== 'function') return {};
@@ -874,7 +1251,6 @@
   }
 
   function patchAnalytics() {
-    // 1) Inyectar filtro de músculo encima del desplegable "Por Ejercicio"
     const exBox = document.getElementById('analytics-exercise-selector-box');
     if (exBox && !document.getElementById('chart-exercise-muscle-filter')) {
       const filterWrap = document.createElement('div');
@@ -889,11 +1265,11 @@
       exBox.prepend(filterWrap);
     }
 
-    // 2) Envolver initAnalyticsTab para poblar ambos selectores ordenados
     if (typeof window.initAnalyticsTab === 'function' && !window.initAnalyticsTab.__ftPatched) {
       const origInit = window.initAnalyticsTab;
       window.initAnalyticsTab = function () {
         origInit.apply(this, arguments);
+        syncRoleBasedUI();
         const mFilter = document.getElementById('chart-exercise-muscle-filter');
         if (!mFilter || typeof trainingLogs === 'undefined') return;
         const uniqueEx = [...new Set(trainingLogs.map(l => l.exercise))];
@@ -913,36 +1289,28 @@
       window.initAnalyticsTab.__ftPatched = true;
     }
 
-    // 3) Reemplazar renderMuscleAnalyticsPanel con Desglose de Ejercicios + Series Semanales
     if (typeof window.renderMuscleAnalyticsPanel === 'function' && !window.renderMuscleAnalyticsPanel.__ftPatched) {
       window.renderMuscleAnalyticsPanel = function (muscle, containerEl) {
         const mLogs = trainingLogs.filter(l => getMuscleForExercise(l.exercise) === muscle);
-        const byDate = {};
-        const byExercise = {};
+        const byDate = {}, byExercise = {};
 
         mLogs.forEach(l => {
           if (!byDate[l.date]) byDate[l.date] = { volume: 0, sets: 0 };
-          let logVol = 0;
-          let topWeight = 0;
-          let topReps = 0;
+          let logVol = 0, topWeight = 0, topReps = 0;
           (l.sets || []).forEach(s => {
             const w = parseFloat(s.weight) || 0;
             const r = parseInt(s.reps, 10) || 0;
             logVol += (w || 1) * r;
             byDate[l.date].sets += 1;
-            if (w > topWeight || (w === topWeight && r > topReps)) {
-              topWeight = w;
-              topReps = r;
-            }
+            if (w > topWeight || (w === topWeight && r > topReps)) { topWeight = w; topReps = r; }
           });
           byDate[l.date].volume += logVol;
 
           if (!byExercise[l.exercise]) {
-            byExercise[l.exercise] = { name: l.exercise, sessions: 0, totalSets: 0, lastDate: '', lastTop: '', best1RM: 0 };
+            byExercise[l.exercise] = { name: l.exercise, sessions: 0, lastDate: '', lastTop: '', best1RM: 0 };
           }
           const e = byExercise[l.exercise];
           e.sessions += 1;
-          e.totalSets += (l.sets || []).length;
           if (!e.lastDate || l.date >= e.lastDate) {
             e.lastDate = l.date;
             e.lastTop = topWeight > 0 ? `${topWeight} kg × ${topReps}` : `${topReps} reps`;
@@ -952,13 +1320,11 @@
         });
 
         const dates = Object.keys(byDate).sort();
-        const weeklyMap = getLast7DaysSetsByMuscle();
-        const weeklySets = weeklyMap[muscle] || 0;
+        const weeklySets = getLast7DaysSetsByMuscle()[muscle] || 0;
         const pctWeekly = Math.min(100, Math.round((weeklySets / 16) * 100));
         const exList = Object.values(byExercise).sort((a, b) => b.sessions - a.sessions);
 
         containerEl.innerHTML = `
-          <!-- Series efectivas semanales -->
           <div class="bg-[#131c2e] rounded-2xl p-3.5 border border-slate-800 space-y-2">
             <div class="flex items-center justify-between text-xs">
               <span class="font-bold text-slate-300">Series efectivas (últimos 7 días)</span>
@@ -969,12 +1335,10 @@
             </div>
           </div>
 
-          <!-- Gráfica de volumen -->
           <div class="bg-[#0d1424] rounded-2xl p-3 border border-slate-800">
             <canvas id="tab-ex-chart" height="180"></canvas>
           </div>
 
-          <!-- Desglose de ejercicios registrados en este músculo -->
           <div class="space-y-2">
             <div class="flex items-center justify-between px-1">
               <h4 class="text-xs font-extrabold uppercase tracking-wider text-purple-300">
@@ -1030,11 +1394,76 @@
   }
 
   // ===================================================================
-  // 7. ONE-HAND CONTROLS (-2.5 / +2.5 / Ant) + BLOQUEO DE COMPLETADOS
+  // 7. GUÍA TÉCNICA ENRIQUECIDA (NIPPARD + MOVIMIENTO PASO A PASO)
+  //    + CONTROLES ONE-HAND + BLOQUEO DE COMPLETADOS
   // ===================================================================
+  function getRichGuideForExercise(exName) {
+    const key = normName(exName);
+    let nippardEntry = null;
+    if (typeof nippardExerciseDB !== 'undefined') {
+      for (const m in nippardExerciseDB) {
+        const found = nippardExerciseDB[m].find(e => normName(e.name) === key);
+        if (found) { nippardEntry = found; break; }
+      }
+    }
+
+    const detailed = DETAILED_GUIDES[key];
+    const nippardCue = nippardEntry?.cue || detailed?.tip || 'Prioriza rango de movimiento completo, control excéntrico (2–3 s) y técnica consistente.';
+    const tier = nippardEntry?.tier || null;
+    const steps = detailed?.steps || [
+      'Ajusta la máquina o postura para que la articulación trabaje alineada y estable.',
+      'Controla la fase negativa (bajada/estiramiento) en 2–3 segundos sin soltar el peso.',
+      'Ejecuta la fase positiva con intención explosiva y detén la serie al alcanzar fallo técnico.'
+    ];
+    return { tier, nippardCue, steps };
+  }
+
   function enhanceRenderedWorkoutCard() {
     const container = document.getElementById('exercises-list');
     if (!container || typeof getCurrentDayResolved !== 'function') return;
+
+    // 1) Enriquecer todos los bloques de "Guía técnica" abiertos con Tip Nippard + Paso a Paso
+    const guideButtons = container.querySelectorAll('button[onclick^="toggleGuide("]');
+    guideButtons.forEach(btn => {
+      const mb3 = btn.closest('.mb-3');
+      if (!mb3) return;
+      const guideBox = mb3.querySelector('.border-blue-500\\/25');
+      if (!guideBox || guideBox.dataset.ftRichGuide) return;
+
+      const imgBtn = mb3.querySelector('button[onclick^="openImageModal("]');
+      let exName = '';
+      if (imgBtn) {
+        const m = (imgBtn.getAttribute('onclick') || '').match(/openImageModal\('(.+)'\)/);
+        if (m) exName = m[1].replace(/\\'/g, "'");
+      }
+      if (!exName) {
+        const h = container.querySelector('h3, h4');
+        exName = h ? h.textContent.trim() : '';
+      }
+
+      const info = getRichGuideForExercise(exName);
+      guideBox.dataset.ftRichGuide = '1';
+      guideBox.innerHTML = `
+        <div class="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/25 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-purple-300 flex items-center gap-1">
+              <i class="ph ph-sparkle"></i> Clave Jeff Nippard
+            </span>
+            ${info.tier ? `<span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">${info.tier}-Tier</span>` : ''}
+          </div>
+          <p class="text-[11px] text-slate-200 leading-relaxed">${info.nippardCue}</p>
+        </div>
+        <div class="pt-1.5 space-y-1.5">
+          <p class="text-[10px] font-extrabold uppercase tracking-wider text-cyan-400">Ejecución paso a paso</p>
+          ${info.steps.map((step, i) => `
+            <p class="text-[11px] text-slate-300 flex items-start gap-2 leading-relaxed">
+              <span class="w-4 h-4 rounded-md bg-cyan-500/20 text-cyan-300 text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">${i + 1}</span>
+              <span>${step}</span>
+            </p>
+          `).join('')}
+        </div>
+      `;
+    });
 
     const { dayInfo } = getCurrentDayResolved();
     if (!dayInfo || !dayInfo.templateId) return;
@@ -1044,7 +1473,7 @@
     const item = items[currentExerciseIdx];
     if (!item) return;
 
-    // 1) Bloqueo visual si el ejercicio ya fue guardado hoy (a menos que se desbloquee)
+    // 2) Bloqueo visual si el ejercicio ya fue guardado hoy
     const isDoneToday = typeof isItemLoggedToday === 'function' && isItemLoggedToday(item);
     if (isDoneToday && !unlockedSlotsToday[item.id]) {
       const card = container.firstElementChild;
@@ -1062,23 +1491,19 @@
           </button>
         `;
         card.prepend(banner);
-        // Deshabilitar inputs mientras está bloqueado
         card.querySelectorAll('input, select').forEach(el => { el.disabled = true; el.classList.add('opacity-60'); });
       }
       return;
     }
 
-    // 2) Controles one-hand (-2.5 / +2.5 kg y botón Ant) en cada fila de peso
+    // 3) Controles one-hand (-2.5 / +2.5 kg y botón Ant)
     const weightInputs = container.querySelectorAll('input[placeholder="kg"]');
     weightInputs.forEach((inp) => {
       if (inp.dataset.ftOneHand) return;
       inp.dataset.ftOneHand = '1';
-      const oninputStr = inp.getAttribute('oninput') || '';
-      const m = oninputStr.match(/updateSetData\('([^']+)',\s*(\d+)/);
+      const m = (inp.getAttribute('oninput') || '').match(/updateSetData\('([^']+)',\s*(\d+)/);
       if (!m) return;
-      const key = m[1];
-      const sIdx = parseInt(m[2], 10);
-
+      const key = m[1], sIdx = parseInt(m[2], 10);
       const rowWrap = inp.closest('.mb-2\\.5');
       if (!rowWrap || rowWrap.querySelector('.ft-onehand-bar')) return;
 
@@ -1097,10 +1522,9 @@
   }
 
   // ===================================================================
-  // 8. HOOKS GLOBALES SOBRE LA APP (MODO DELOAD, SWAPS, SERIES, TABS, FECHAS)
+  // 8. HOOKS GLOBALES (FECHAS, DELOAD, SWAPS, SERIES, TABS)
   // ===================================================================
   function attachAppUpgradesAndHooks() {
-    // A) "Enviar Cambios" SOLO para fechas (Cambio de días)
     if (typeof window.openCoachSyncModal === 'function' && !window.openCoachSyncModal.__ftPatched) {
       window.openCoachSyncModal = function (mode) {
         if (typeof closeConsoleDrawer === 'function') closeConsoleDrawer();
@@ -1110,27 +1534,16 @@
         const ta = document.getElementById('coach-sync-textarea');
         const btn = document.getElementById('coach-sync-action-btn');
 
-        if (mode === 'export') {
-          title.innerText = 'Enviar Cambios de Fechas';
-          desc.innerText = 'Sincroniza el Cambio de días directamente por la nube hacia Ariel y genera un código compacto de respaldo por si está sin señal.';
-          const payload = {
-            v: 2,
-            type: 'dates_only',
-            target: 'ariel',
-            weeklySchedule: readLS(pKey('ariel', 'weeklySchedule'), {}),
-            permSchedule: readLS(pKey('ariel', 'permSchedule'), null)
-          };
-          const b64 = 'FTD1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
-          ta.value = b64;
-          ta.readOnly = true;
-          btn.innerText = 'Enviar a la nube y copiar respaldo';
-        } else {
-          title.innerText = 'Cargar Fechas del Coach';
-          desc.innerText = 'Pega el código de fechas enviado por tu Coach (tus pesos y rutinas no se borran).';
-          ta.value = '';
-          ta.readOnly = false;
-          btn.innerText = 'Aplicar cambios de fechas';
-        }
+        title.innerText = 'Enviar Cambios de Fechas';
+        desc.innerText = 'Sincroniza el Cambio de días directamente por la nube hacia Ariel (le aparecerá la alerta ! roja para actualizar).';
+        const payload = {
+          v: 2, type: 'dates_only', target: 'ariel',
+          weeklySchedule: readLS(pKey('ariel', 'weeklySchedule'), {}),
+          permSchedule: readLS(pKey('ariel', 'permSchedule'), null)
+        };
+        ta.value = 'FTD1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+        ta.readOnly = true;
+        btn.innerText = 'Enviar fechas a Ariel';
         const m = document.getElementById('coach-sync-modal');
         if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
       };
@@ -1139,34 +1552,13 @@
 
     if (typeof window.executeCoachSyncAction === 'function' && !window.executeCoachSyncAction.__ftPatched) {
       window.executeCoachSyncAction = async function () {
-        const ta = document.getElementById('coach-sync-textarea');
-        if (coachSyncMode === 'export') {
-          const pushed = await pushArielDatesToCloud();
-          try { await navigator.clipboard.writeText(ta.value); } catch {}
-          if (typeof closeCoachSyncModal === 'function') closeCoachSyncModal();
-          notify(pushed ? '¡Fechas enviadas a Ariel en vivo (y código copiado)!' : 'Código de fechas copiado (modo offline)');
-        } else {
-          try {
-            let raw = (ta.value || '').trim();
-            if (raw.startsWith('FTD1:')) {
-              raw = decodeURIComponent(escape(atob(raw.slice(5))));
-            }
-            const parsed = JSON.parse(raw);
-            if (parsed.weeklySchedule) writeLS(pKey('ariel', 'weeklySchedule'), parsed.weeklySchedule);
-            if (parsed.permSchedule !== undefined) writeLS(pKey('ariel', 'permSchedule'), parsed.permSchedule);
-            if (typeof closeCoachSyncModal === 'function') closeCoachSyncModal();
-            if (typeof renderDaySelector === 'function') renderDaySelector();
-            if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
-            notify('Fechas actualizadas correctamente');
-          } catch {
-            notify('Código de fechas inválido', true);
-          }
-        }
+        const pushed = await pushArielDatesToCloud();
+        if (typeof closeCoachSyncModal === 'function') closeCoachSyncModal();
+        notify(pushed ? '¡Fechas enviadas a Ariel en vivo!' : 'Sin conexión para enviar fechas', !pushed);
       };
       window.executeCoachSyncAction.__ftPatched = true;
     }
 
-    // B) Mantener ejercicio pendiente al volver de Analíticas (bloquear terminados)
     if (typeof window.switchTab === 'function' && !window.switchTab.__ftPatched) {
       const origSwitch = window.switchTab;
       window.switchTab = function (tab) {
@@ -1174,6 +1566,7 @@
           lastWorkoutIdx = typeof currentExerciseIdx !== 'undefined' ? currentExerciseIdx : 0;
         }
         origSwitch.apply(this, arguments);
+        syncRoleBasedUI();
         if (tab === 'workout' && typeof getCurrentDayResolved === 'function') {
           const { dayInfo } = getCurrentDayResolved();
           const items = dayInfo && dayInfo.templateId ? getDayItemsByTemplate(viewingProfileId, dayInfo.templateId) : [];
@@ -1193,7 +1586,6 @@
       window.switchTab.__ftPatched = true;
     }
 
-    // C) Envolver rerenderCurrentDay y transitionExerciseStage para inyectar controles one-hand y candado
     if (typeof window.rerenderCurrentDay === 'function' && !window.rerenderCurrentDay.__ftPatched) {
       const origRender = window.rerenderCurrentDay;
       window.rerenderCurrentDay = function () {
@@ -1214,13 +1606,11 @@
       window.transitionExerciseStage.__ftPatched = true;
     }
 
-    // D) Envolver ensureSlotInputs para respetar cantidad de series sincronizada por el Coach
     if (typeof window.ensureSlotInputs === 'function' && !window.ensureSlotInputs.__ftPatched) {
       const origEnsure = window.ensureSlotInputs;
       window.ensureSlotInputs = function (slotId, exerciseName) {
         const arr = origEnsure.apply(this, arguments);
-        const counts = getCoachSetCounts(viewingProfileId);
-        const target = parseInt(counts[exerciseName], 10);
+        const target = parseInt(getCoachSetCounts(viewingProfileId)[exerciseName], 10);
         if (target && target > 0 && Array.isArray(arr)) {
           while (arr.length < target) {
             const last = arr[arr.length - 1] || { weight: '', reps: '', rir: '1' };
@@ -1232,7 +1622,6 @@
       window.ensureSlotInputs.__ftPatched = true;
     }
 
-    // E) Modo Deload en getOverloadSuggestion
     if (typeof window.getOverloadSuggestion === 'function' && !window.getOverloadSuggestion.__ftPatched) {
       const origOverload = window.getOverloadSuggestion;
       window.getOverloadSuggestion = function () {
@@ -1244,7 +1633,6 @@
       window.getOverloadSuggestion.__ftPatched = true;
     }
 
-    // F) Sincronización en vivo cuando el Coach agrega/quita series, cambia ejercicio o arma superserie
     if (typeof window.addSet === 'function' && !window.addSet.__ftPatched) {
       const origAdd = window.addSet;
       window.addSet = function (key) {
@@ -1286,7 +1674,6 @@
       window.changeSlotExercise = function (slotId, newName) {
         origSwap.apply(this, arguments);
         if (typeof isAdminSession !== 'undefined' && isAdminSession && viewingProfileId === 'alvaro') {
-          // Buscar nombre base del slot en Álvaro para espejarlo en Ariel si lo tiene
           const { dayInfo } = getCurrentDayResolved();
           const items = getDayItemsByTemplate('alvaro', dayInfo.templateId);
           let baseName = null;
@@ -1336,7 +1723,6 @@
       window.saveScheduleChanges.__ftPatched = true;
     }
 
-    // G) Auto-sync en guardados propios + actualizar switcher del header
     ['saveSlotData', 'saveSupersetData', 'saveBodyLog', 'saveLissLog', 'saveReadiness', 'saveSetupMemo', 'resetExerciseSwap'].forEach(name => {
       if (typeof window[name] === 'function' && !window[name].__ftAutoSync) {
         const orig = window[name];
@@ -1350,20 +1736,21 @@
     });
 
     ['enterApp', 'adminSwitchViewingProfile', 'updateRoleAndDrawerUI'].forEach(name => {
-      if (typeof window[name] === 'function' && !window[name].__ftHeaderSync) {
+      if (typeof window[name] === 'function' && !window[name].__ftRoleSync) {
         const orig = window[name];
         window[name] = function () {
           const res = orig.apply(this, arguments);
-          syncCoachHeaderSwitcher();
+          syncRoleBasedUI();
+          cleanAllVersionLabels();
           return res;
         };
-        window[name].__ftHeaderSync = true;
+        window[name].__ftRoleSync = true;
       }
     });
   }
 
   // ===================================================================
-  // 9. AUTENTICACIÓN Y API PÚBLICA window.FitCloud
+  // 9. AUTENTICACIÓN, VISIBILIDAD Y API window.FitCloud
   // ===================================================================
   async function loadUserSession() {
     if (!sb) return;
@@ -1381,6 +1768,7 @@
     await loadTraineeProfile();
     updateCloudUI();
     subscribeRealtime();
+    checkPendingCoachUpdates();
   }
 
   function renderBetaNotesList() {
@@ -1405,16 +1793,13 @@
 
   window.FitCloud = {
     openModal() {
+      if (typeof closeConsoleDrawer === 'function') closeConsoleDrawer();
       const m = document.getElementById('fitcloud-modal');
       if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
     },
     closeModal() {
       const m = document.getElementById('fitcloud-modal');
       if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
-    },
-    dismissUpdatePopup() {
-      const p = document.getElementById('fitcloud-update-popup');
-      if (p) p.classList.add('hidden');
     },
     applyCoachUpdate: applyCoachUpdateSafely,
     async login() {
@@ -1452,13 +1837,12 @@
       currentUser = null;
       currentProfile = null;
       traineeProfile = null;
+      pendingCoachUpdate = false;
       updateCloudUI();
       notify('Sesión en la nube cerrada');
     },
     pushLocalToCloud,
     pullFromCloud,
-
-    // Upgrades UX helpers
     toggleDeload() {
       const next = !isDeloadActive();
       writeLS('fittracker::deloadMode', next);
@@ -1507,16 +1891,13 @@
         og.label = m;
         byMuscle[m].sort((a, b) => a.localeCompare(b)).forEach(ex => {
           const opt = document.createElement('option');
-          opt.value = ex;
-          opt.innerText = ex;
+          opt.value = ex; opt.innerText = ex;
           og.appendChild(opt);
         });
         exSelect.appendChild(og);
       });
 
-      if (prevEx && [...exSelect.options].some(o => o.value === prevEx)) {
-        exSelect.value = prevEx;
-      }
+      if (prevEx && [...exSelect.options].some(o => o.value === prevEx)) exSelect.value = prevEx;
       if (triggerRender && typeof updateAnalyticsTab === 'function') updateAnalyticsTab();
     },
     openBetaModal() {
@@ -1559,12 +1940,16 @@
   };
 
   function startFitCloud() {
-    cleanVersionLabels();
+    cleanAllVersionLabels();
     injectCloudAndUpgradeUI();
     injectDrawerAndHeaderUpgrades();
     patchAnalytics();
     attachAppUpgradesAndHooks();
     loadUserSession();
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkPendingCoachUpdates();
+    });
   }
 
   if (document.readyState === 'loading') {
