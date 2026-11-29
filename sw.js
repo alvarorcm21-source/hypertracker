@@ -1,7 +1,7 @@
 /* ===================================================================
-   FitTracker v2.0.3 - Service Worker (Network-First + Auto-Update)
+   FitTracker v2.0.4 - Service Worker (Network-First + Auto-Update)
    =================================================================== */
-const CACHE_NAME = 'fittracker-v2.0.3';
+const CACHE_NAME = 'fittracker-v2.0.4';
 const CORE_ASSETS = [
   './',
   './index.html',
