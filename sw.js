@@ -1,16 +1,23 @@
-const CACHE_NAME = 'fittracker-v2.2.0';
+/* ===================================================================
+   FitTracker v2.2.1 - Service Worker (Network-First + Auto-Update)
+   =================================================================== */
+const CACHE_NAME = 'fittracker-v2.2.1';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './supabase-sync.js',
-  './v21-upgrades.js'
+  './v21-upgrades.js',
+  './icon-192x192.png',
+  './icon-512x512.png',
+  './apple-touch-icon.png',
+  './favicon-32x32.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then((cache) => cache.addAll(CORE_ASSETS).catch(() => {}))
       .then(() => self.skipWaiting())
   );
 });
@@ -22,7 +29,7 @@ self.addEventListener('activate', (event) => {
         Promise.all(
           keys
             .filter((key) => key !== CACHE_NAME)
-            .map((key) => caches.delete(key))
+            .map((oldKey) => caches.delete(oldKey))
         )
       )
       .then(() => self.clients.claim())
@@ -30,22 +37,31 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  const url = new URL(event.request.url);
-  // No interceptar llamadas a Supabase ni CDNs externos
+  const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Estrategia Network-First para HTML y JS (descarga siempre lo más nuevo)
   event.respondWith(
-    fetch(event.request)
+    fetch(req, { cache: 'no-cache' })
       .then((networkRes) => {
         if (networkRes && networkRes.status === 200) {
-          const clone = networkRes.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          const resClone = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, resClone));
         }
         return networkRes;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() => {
+        return caches.match(req).then((cachedRes) => {
+          if (cachedRes) return cachedRes;
+          if (req.mode === 'navigate') {
+            return caches.match('./index.html').then((indexRes) => {
+              return indexRes || new Response('Sin conexión', { status: 503, statusText: 'Offline' });
+            });
+          }
+          return new Response('', { status: 503, statusText: 'Offline' });
+        });
+      })
   );
 });
