@@ -1,14 +1,20 @@
 /* =====================================================================
-   FitTracker v2.2.1 - Cloud (Supabase) + Limpieza UX + Guías Nippard
-   Sincronizado con index.html y v21-upgrades.js (v2.2.1)
+   FitTracker v2.2.2 - Cloud (Supabase) + Envío Maestro + Realtime Rápido
+   Novedades v2.2.2:
+   1) Realtime con reconexión automática + chequeo silencioso cada 15s
+      + chequeo inmediato en focus/visibilitychange/online para Ariel
+   2) Botón maestro "Enviar cambios a Ariel" en la consola lateral que
+      sincroniza TODO de una sola vez (ejercicios, superseries creadas y
+      separadas, series, días de entrenamiento y descanso, semanas)
+   3) Unificación de nombres de guías al estándar de Álvaro sin perder
+      ningún registro histórico de Ariel
    ===================================================================== */
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v2.2.1';
+  const APP_VERSION = 'v2.2.2';
   const SUPABASE_URL = 'https://ljshdeexouqbartlrumx.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_mKFA1FH6TKLm4vUgDrI94Q_wrtw98XC';
-
   const hasSupabaseSDK = Boolean(window.supabase && window.supabase.createClient);
   const sb = hasSupabaseSDK ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 
@@ -17,12 +23,15 @@
   let traineeProfile = null;
   let activeLocalPid = 'alvaro';
   let realtimeChannel = null;
+  let pollIntervalId = null;
+  let reconnectTimer = null;
   let isSyncing = false;
   let syncDebounceTimer = null;
   let lastWorkoutIdx = 0;
   let unlockedSlotsToday = {};
   let pendingCoachUpdate = false;
   let pendingUpdateMessage = 'Modificación recibida del Coach.';
+  let hasUnsentArielChanges = false;
 
   // ===================================================================
   // BASE DE GUÍAS DETALLADAS (TIP NIPPARD + EJECUCIÓN PASO A PASO)
@@ -140,14 +149,6 @@
         'Controla la subida en 2–3 s hasta extender brazos completamente arriba sin balancear la espalda baja.'
       ]
     },
-    'dominadas lastradas / jalon pesado': {
-      tip: 'Enfoque de fuerza e hipertrofia dorsal: rango completo desde estiramiento arriba hasta pecho alto abajo.',
-      steps: [
-        'Asegura lastre o rodilleras firmes; comienza con brazos extendidos y dorsales totalmente estirados.',
-        'Tira explosivo llevando el pecho hacia la barra y los codos hacia la cadera.',
-        'Desciende en 2–3 s con total control evitando colgar con rebote en los hombros.'
-      ]
-    },
     'remo en t': {
       tip: 'S-Tier para densidad de espalda: deja que las escápulas se abran en la base y retráelas con fuerza arriba.',
       steps: [
@@ -162,14 +163,6 @@
         'Pies al ancho de caderas, bisagra de cadera firme, espalda neutra y barra colgando sobre el mediopié.',
         'Rema la barra hacia el ombligo/esternón bajo guiando con los codos y apretando escápulas.',
         'Baja la barra con control (2 s) manteniendo el torso quieto durante toda la serie.'
-      ]
-    },
-    'remo con apoyo en pecho': {
-      tip: 'Elimina fatiga lumbar por completo; ideal para apretar fuerte espalda media y trapecio sin trampear.',
-      steps: [
-        'Ajusta el soporte para que el pecho quede firme y los brazos se extiendan sin despegar el torso.',
-        'Inicia en estiramiento escapular completo y tira llevando los codos atrás.',
-        'Pausa breve en contracción máxima y regresa en 2–3 s sin soltar la tensión.'
       ]
     },
     'remo en polea baja apoyado': {
@@ -218,14 +211,6 @@
         'Apoya la barra firme en trapecios, pies al ancho de hombros y punteras ligeramente hacia afuera.',
         'Toma aire al abdomen, destraba rodillas y cadera a la vez y baja en 2–3 s manteniendo rodillas alineadas con punteras.',
         'Empuja el piso con toda la planta del pie subiendo explosivo sin que la cadera suba antes que el pecho.'
-      ]
-    },
-    'sentadilla barra baja / prensa pesada': {
-      tip: 'Prioriza estabilidad de tronco y control en la bajada; usa rango completo sin despegar la pelvis/lumbar.',
-      steps: [
-        'Coloca pies firmes (ancho de hombros) y realiza bracing abdominal antes de iniciar cada repetición.',
-        'Desciende controlado en 2–3 s maximizando flexión de rodilla y cadera sin despegar talones ni redondear lumbar.',
-        'Empuja fuerte y continuo hasta extender sin bloquear violentamente las rodillas.'
       ]
     },
     'prensa con pies arriba': {
@@ -367,6 +352,13 @@
     return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
   }
 
+  function canonicalEx(name) {
+    if (typeof window.canonicalExerciseName === 'function') {
+      return window.canonicalExerciseName(name);
+    }
+    return String(name || '').trim();
+  }
+
   function isDeloadActive() {
     return Boolean(readLS('fittracker::deloadMode', false));
   }
@@ -431,6 +423,19 @@
     }, delay);
   }
 
+  function updateMasterSendButtonUI() {
+    const btn = document.getElementById('btn-coach-export-plan');
+    if (!btn) return;
+    btn.innerHTML = `
+      <i class="ph ph-paper-plane-tilt text-lg text-cyan-300"></i>
+      <span class="flex-1 text-left">Enviar cambios a Ariel</span>
+      ${hasUnsentArielChanges
+        ? `<span class="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[10px] font-black animate-pulse">Pendiente</span>`
+        : `<span class="text-[10px] font-bold text-slate-400">Todo</span>`
+      }
+    `;
+  }
+
   // ===================================================================
   // 1. LIMPIEZA TOTAL DE "v1.0.0" + VERSIÓN REAL AL FINAL DEL DRAWER
   // ===================================================================
@@ -449,13 +454,11 @@
           .trim();
       }
     }
-
     const existingVer = document.getElementById('fittracker-real-version');
     if (existingVer) {
       existingVer.textContent = `FitTracker ${APP_VERSION}`;
       return;
     }
-
     const drawerFooter = document.querySelector('#console-drawer > div:last-child');
     if (drawerFooter) {
       const ver = document.createElement('p');
@@ -553,7 +556,7 @@
                 </div>
                 <div class="flex justify-between">
                   <span class="text-slate-400">Estado:</span>
-                  <span id="fc-sync-status" class="font-semibold text-emerald-400">En línea · Realtime</span>
+                  <span id="fc-sync-status" class="font-semibold text-emerald-400">En línea · Realtime + Auto</span>
                 </div>
               </div>
               <button onclick="window.FitCloud.pullFromCloud(true)"
@@ -572,7 +575,6 @@
             </div>
           </div>
         </div>
-
         <div id="beta-notes-modal" class="fixed inset-0 z-[95] bg-slate-950/85 backdrop-blur-sm hidden items-center justify-center p-4">
           <div class="w-full max-w-md bg-[#0d1424] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -613,7 +615,6 @@
   function injectDrawerAndHeaderUpgrades() {
     const headerNippardBtn = document.querySelector('#app-shell header button[onclick="openLibraryModal()"]');
     if (headerNippardBtn) headerNippardBtn.classList.add('hidden');
-
     const importPlanBtn = document.getElementById('btn-trainee-import-plan');
     if (importPlanBtn) importPlanBtn.classList.add('hidden');
 
@@ -658,13 +659,13 @@
       headerRight.prepend(sw);
     }
 
+    updateMasterSendButtonUI();
     syncRoleBasedUI();
   }
 
   function syncRoleBasedUI() {
     const isAdm = typeof isAdminSession !== 'undefined' && isAdminSession;
     const pid = typeof viewingProfileId !== 'undefined' ? viewingProfileId : 'alvaro';
-
     const sw = document.getElementById('header-coach-quick-switch');
     if (sw) {
       if (isAdm) {
@@ -689,6 +690,7 @@
     const exportBtn = document.getElementById('btn-coach-export-plan');
     if (exportBtn && exportBtn.parentElement) {
       exportBtn.parentElement.classList.toggle('hidden', !isAdm);
+      updateMasterSendButtonUI();
     }
 
     const importBtn = document.querySelector('#view-analytics button[onclick*="import-file"]');
@@ -723,7 +725,6 @@
     const menuBadge = document.getElementById('fitcloud-menu-badge');
     const loginView = document.getElementById('fitcloud-login-view');
     const connView = document.getElementById('fitcloud-connected-view');
-
     if (!dot || !label || !card) return;
 
     if (pendingCoachUpdate) {
@@ -769,7 +770,7 @@
   }
 
   // ===================================================================
-  // 3. SINCRONIZACIÓN COACH -> ARIEL + DETECCIÓN AL DESBLOQUEAR
+  // 3. SINCRONIZACIÓN MAESTRA COACH -> ARIEL (TODO EN UN SOLO BOTÓN)
   // ===================================================================
   async function loadTraineeProfile() {
     if (!sb || !currentUser || !currentProfile) return;
@@ -784,16 +785,16 @@
 
   function findMatchingArielSlot(baseExerciseName) {
     if (typeof BASE_ROUTINES === 'undefined' || !BASE_ROUTINES.ariel) return null;
-    const target = normName(baseExerciseName);
+    const target = normName(canonicalEx(baseExerciseName));
     const arielCustom = readLS(pKey('ariel', 'templateItems'), {});
     for (const tpl of BASE_ROUTINES.ariel) {
       const items = arielCustom[tpl.templateId] || tpl.items || [];
       for (const item of items) {
         if (item.isSuperset && item.subExercises) {
           for (const sub of item.subExercises) {
-            if (normName(sub.name) === target) return sub.id;
+            if (normName(canonicalEx(sub.name)) === target) return sub.id;
           }
-        } else if (item.name && normName(item.name) === target) {
+        } else if (item.name && normName(canonicalEx(item.name)) === target) {
           return item.id;
         }
       }
@@ -801,8 +802,10 @@
     return null;
   }
 
-  async function pushArielRoutineStructureToCloud(reasonText = '') {
-    if (!sb || !currentUser || !traineeProfile || !navigator.onLine) return false;
+  async function pushArielRoutineStructureToCloud(reasonText = 'Actualización completa del Coach') {
+    if (!sb || !currentUser || !navigator.onLine) return false;
+    if (!traineeProfile) await loadTraineeProfile();
+    if (!traineeProfile) return false;
     try {
       const aUid = traineeProfile.id;
       const aTplItems = readLS(pKey('ariel', 'templateItems'), {});
@@ -810,9 +813,28 @@
       const aUnilateralPrefs = readLS(pKey('ariel', 'unilateralPrefs'), {});
       const aSwaps = readLS(pKey('ariel', 'swaps'), {});
       const aSetCounts = getCoachSetCounts('ariel');
-
       const nowIso = new Date().toISOString();
-      const rows = Object.entries(aTplItems).map(([tplId, items]) => ({
+
+      // Eliminar templates antiguos de Ariel que hayan sido restaurados/borrados localmente
+      const keepIds = new Set([
+        ...Object.keys(aTplItems || {}),
+        '__swaps__',
+        '__weekly_templates__',
+        '__unilateral_prefs__',
+        '__coach_live__'
+      ]);
+      const { data: existingRows } = await sb
+        .from('routine_templates')
+        .select('template_id')
+        .eq('user_id', aUid);
+      if (Array.isArray(existingRows)) {
+        const toDelete = existingRows.map(r => r.template_id).filter(id => !keepIds.has(id));
+        if (toDelete.length > 0) {
+          await sb.from('routine_templates').delete().eq('user_id', aUid).in('template_id', toDelete);
+        }
+      }
+
+      const rows = Object.entries(aTplItems || {}).map(([tplId, items]) => ({
         user_id: aUid,
         template_id: tplId,
         items: items || [],
@@ -829,7 +851,6 @@
         updated_by: currentUser.id,
         updated_at: nowIso
       });
-
       rows.push({
         user_id: aUid,
         template_id: '__weekly_templates__',
@@ -838,7 +859,6 @@
         updated_by: currentUser.id,
         updated_at: nowIso
       });
-
       rows.push({
         user_id: aUid,
         template_id: '__unilateral_prefs__',
@@ -847,7 +867,6 @@
         updated_by: currentUser.id,
         updated_at: nowIso
       });
-
       rows.push({
         user_id: aUid,
         template_id: '__coach_live__',
@@ -863,38 +882,42 @@
       if (error) throw error;
       return true;
     } catch (err) {
-      console.warn('[FitCloud] Error replicando estructura a Ariel:', err);
+      console.warn('[FitCloud] Error enviando estructura a Ariel:', err);
       return false;
     }
   }
 
   async function pushArielDatesToCloud() {
-    if (!sb || !currentUser || !traineeProfile || !navigator.onLine) return false;
+    if (!sb || !currentUser || !navigator.onLine) return false;
+    if (!traineeProfile) await loadTraineeProfile();
+    if (!traineeProfile) return false;
     try {
       const aUid = traineeProfile.id;
       const permSched = readLS(pKey('ariel', 'permSchedule'), null);
       const weeklySched = readLS(pKey('ariel', 'weeklySchedule'), {});
 
+      await sb.from('weekly_schedules').delete().eq('user_id', aUid);
+
+      const insertRows = [];
       if (permSched) {
-        await sb.from('weekly_schedules').delete().eq('user_id', aUid).is('week_start_date', null);
-        const { error } = await sb.from('weekly_schedules').insert({
+        insertRows.push({
           user_id: aUid,
           week_start_date: null,
           active_days: permSched,
           updated_by: currentUser.id
         });
-        if (error) throw error;
       }
-
       for (const [weekDate, activeDays] of Object.entries(weeklySched || {})) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(weekDate)) continue;
-        await sb.from('weekly_schedules').delete().eq('user_id', aUid).eq('week_start_date', weekDate);
-        const { error } = await sb.from('weekly_schedules').insert({
+        insertRows.push({
           user_id: aUid,
           week_start_date: weekDate,
           active_days: activeDays,
           updated_by: currentUser.id
         });
+      }
+      if (insertRows.length > 0) {
+        const { error } = await sb.from('weekly_schedules').insert(insertRows);
         if (error) throw error;
       }
       return true;
@@ -904,29 +927,76 @@
     }
   }
 
+  // ENVÍO MAESTRO UNIFICADO: abarca rutina, swaps, superseries (creadas y separadas),
+  // extras, series, unilaterales, días de entrenamiento y días de descanso (semanales y permanentes)
+  async function pushAllChangesToAriel() {
+    if (!sb || !currentUser || !navigator.onLine) {
+      notify('Sin conexión a internet o sesión en la nube no iniciada', true);
+      return false;
+    }
+    if (!traineeProfile) await loadTraineeProfile();
+    if (!traineeProfile) {
+      notify('No se encontró el perfil vinculado de Ariel en Supabase', true);
+      return false;
+    }
+
+    const [okStruct, okDates] = await Promise.all([
+      pushArielRoutineStructureToCloud('Actualización general de rutina y días'),
+      pushArielDatesToCloud()
+    ]);
+
+    if (okStruct && okDates) {
+      hasUnsentArielChanges = false;
+      updateMasterSendButtonUI();
+      notify('¡Todos los cambios fueron enviados a Ariel!');
+      return true;
+    }
+    notify('Algunos cambios no pudieron enviarse. Revisa tu conexión e intenta de nuevo.', true);
+    return false;
+  }
+
+  // ===================================================================
+  // 4. DETECCIÓN RÁPIDA EN LA APP DE ARIEL (REALTIME + POLLING 15s)
+  // ===================================================================
   async function checkPendingCoachUpdates() {
     if (!sb || !currentUser || !currentProfile || currentProfile.role !== 'trainee' || !navigator.onLine) return;
     try {
       const uid = currentUser.id;
-      const lastSeen = readLS(pKey(activeLocalPid, 'lastCoachSyncTs'), 0);
+      const lastSeen = Number(readLS(pKey(activeLocalPid, 'lastCoachSyncTs'), 0)) || 0;
       const [tplRes, schedRes] = await Promise.all([
-        sb.from('routine_templates').select('updated_at, updated_by').eq('user_id', uid),
+        sb.from('routine_templates').select('template_id, items, updated_at, updated_by').eq('user_id', uid),
         sb.from('weekly_schedules').select('updated_at, updated_by').eq('user_id', uid)
       ]);
       let newestCoachTs = 0;
       const allRows = [...(tplRes.data || []), ...(schedRes.data || [])];
       allRows.forEach(r => {
-        if (r.updated_by && r.updated_by !== uid && r.updated_at) {
-          const ts = Date.parse(r.updated_at);
-          if (ts > newestCoachTs) newestCoachTs = ts;
+        if (r.updated_by && r.updated_by !== uid) {
+          if (r.updated_at) {
+            const ts = Date.parse(r.updated_at);
+            if (!isNaN(ts) && ts > newestCoachTs) newestCoachTs = ts;
+          }
+          if (r.template_id === '__coach_live__' && Array.isArray(r.items) && r.items[0]?.ts) {
+            const liveTs = Number(r.items[0].ts);
+            if (!isNaN(liveTs) && liveTs > newestCoachTs) newestCoachTs = liveTs;
+          }
         }
       });
       if (newestCoachTs > lastSeen) {
-        triggerCoachUpdateAlert('Modificación recibida del Coach. Pulsa Actualizar para cargar los cambios sin perder tus pesos de hoy.');
+        triggerCoachUpdateAlert('Tu Coach envió cambios a tu rutina o días. Pulsa Actualizar para aplicarlos sin perder tus pesos de hoy.');
       }
     } catch (e) {
       console.warn('[FitCloud] Chequeo de actualizaciones omitido:', e);
     }
+  }
+
+  function startFastUpdatePolling() {
+    if (pollIntervalId) clearInterval(pollIntervalId);
+    if (!currentProfile || currentProfile.role !== 'trainee') return;
+    pollIntervalId = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        checkPendingCoachUpdates();
+      }
+    }, 15000);
   }
 
   function triggerCoachUpdateAlert(msg) {
@@ -937,11 +1007,13 @@
 
   function syncSetCountSafelyInMemory(exName, targetCount) {
     if (typeof activeExerciseInputs === 'undefined' || !targetCount || targetCount < 1) return;
+    const canon = canonicalEx(exName);
     Object.keys(activeExerciseInputs).forEach(key => {
-      if (key.split('::')[1] !== exName) return;
+      const kEx = key.split('::')[1] || '';
+      if (normName(canonicalEx(kEx)) !== normName(canon)) return;
       const arr = activeExerciseInputs[key];
       if (!Array.isArray(arr)) return;
-      const isUni = typeof window.isUnilateralExercise === 'function' && window.isUnilateralExercise(exName);
+      const isUni = typeof window.isUnilateralExercise === 'function' && window.isUnilateralExercise(canon);
       while (arr.length < targetCount) {
         const last = arr[arr.length - 1] || { weight: '', reps: '', repsR: '', repsL: '', rir: '1' };
         arr.push({
@@ -977,7 +1049,6 @@
     if (!sb || !currentUser || !currentProfile) return;
     const btn = document.getElementById('fc-apply-update-btn');
     if (btn) { btn.disabled = true; btn.textContent = 'Actualizando...'; }
-
     try {
       const uid = currentUser.id;
       const pid = activeLocalPid;
@@ -988,47 +1059,59 @@
       if (tplRes.error) throw tplRes.error;
       if (schedRes.error) throw schedRes.error;
 
-      if (tplRes.data && tplRes.data.length > 0) {
-        const newTpls = {};
-        let newSwaps = {};
-        let newSetCounts = {};
-        let newWeeklyTpls = null;
-        let newUniPrefs = null;
+      const newTpls = {};
+      let newSwaps = {};
+      let newSetCounts = {};
+      let newWeeklyTpls = {};
+      let newUniPrefs = null;
+      let latestServerTs = Date.now();
 
-        tplRes.data.forEach(t => {
-          if (t.template_id === '__swaps__') newSwaps = t.swaps || {};
-          else if (t.template_id === '__coach_live__') newSetCounts = t.swaps || {};
-          else if (t.template_id === '__weekly_templates__') newWeeklyTpls = t.swaps || {};
-          else if (t.template_id === '__unilateral_prefs__') newUniPrefs = t.swaps || {};
-          else newTpls[t.template_id] = t.items || [];
-        });
-
-        writeLS(pKey(pid, 'templateItems'), newTpls);
-        writeLS(pKey(pid, 'swaps'), newSwaps);
-        if (Object.keys(newSetCounts).length > 0) setCoachSetCounts(pid, newSetCounts);
-        if (newWeeklyTpls !== null) writeLS(pKey(pid, 'weeklyTemplateItems'), newWeeklyTpls);
-        if (newUniPrefs !== null) writeLS(pKey(pid, 'unilateralPrefs'), newUniPrefs);
-
-        if (typeof viewingProfileId !== 'undefined' && viewingProfileId === pid) {
-          if (typeof customTemplateItems !== 'undefined') customTemplateItems = newTpls;
-          if (typeof exerciseSwaps !== 'undefined') exerciseSwaps = newSwaps;
-          if (typeof window.reloadUpgradeProfileState === 'function') window.reloadUpgradeProfileState(pid);
-          Object.entries(newSetCounts).forEach(([exName, cnt]) => {
-            syncSetCountSafelyInMemory(exName, parseInt(cnt, 10));
-          });
+      (tplRes.data || []).forEach(t => {
+        if (t.updated_at) {
+          const ts = Date.parse(t.updated_at);
+          if (!isNaN(ts) && ts > latestServerTs) latestServerTs = ts;
         }
-      }
+        if (t.template_id === '__swaps__') newSwaps = t.swaps || {};
+        else if (t.template_id === '__coach_live__') {
+          newSetCounts = t.swaps || {};
+          if (Array.isArray(t.items) && t.items[0]?.ts && Number(t.items[0].ts) > latestServerTs) {
+            latestServerTs = Number(t.items[0].ts);
+          }
+        }
+        else if (t.template_id === '__weekly_templates__') newWeeklyTpls = t.swaps || {};
+        else if (t.template_id === '__unilateral_prefs__') newUniPrefs = t.swaps || {};
+        else newTpls[t.template_id] = t.items || [];
+      });
 
-      if (schedRes.data && schedRes.data.length > 0) {
-        const weekly = readLS(pKey(pid, 'weeklySchedule'), {});
-        schedRes.data.forEach(s => {
-          if (s.week_start_date === null && s.active_days) writeLS(pKey(pid, 'permSchedule'), s.active_days);
-          else if (s.week_start_date && s.active_days) weekly[s.week_start_date] = s.active_days;
+      writeLS(pKey(pid, 'templateItems'), newTpls);
+      writeLS(pKey(pid, 'swaps'), newSwaps);
+      setCoachSetCounts(pid, newSetCounts);
+      writeLS(pKey(pid, 'weeklyTemplateItems'), newWeeklyTpls);
+      if (newUniPrefs !== null) writeLS(pKey(pid, 'unilateralPrefs'), newUniPrefs);
+
+      if (typeof viewingProfileId !== 'undefined' && viewingProfileId === pid) {
+        if (typeof customTemplateItems !== 'undefined') customTemplateItems = newTpls;
+        if (typeof exerciseSwaps !== 'undefined') exerciseSwaps = newSwaps;
+        if (typeof window.reloadUpgradeProfileState === 'function') window.reloadUpgradeProfileState(pid);
+        Object.entries(newSetCounts).forEach(([exName, cnt]) => {
+          syncSetCountSafelyInMemory(exName, parseInt(cnt, 10));
         });
-        writeLS(pKey(pid, 'weeklySchedule'), weekly);
       }
 
-      writeLS(pKey(pid, 'lastCoachSyncTs'), Date.now());
+      const weekly = {};
+      let perm = null;
+      (schedRes.data || []).forEach(s => {
+        if (s.updated_at) {
+          const ts = Date.parse(s.updated_at);
+          if (!isNaN(ts) && ts > latestServerTs) latestServerTs = ts;
+        }
+        if (s.week_start_date === null && s.active_days) perm = s.active_days;
+        else if (s.week_start_date && s.active_days) weekly[s.week_start_date] = s.active_days;
+      });
+      if (perm) writeLS(pKey(pid, 'permSchedule'), perm);
+      writeLS(pKey(pid, 'weeklySchedule'), weekly);
+
+      writeLS(pKey(pid, 'lastCoachSyncTs'), latestServerTs + 1000);
       pendingCoachUpdate = false;
       updateCloudUI();
       if (typeof closeConsoleDrawer === 'function') closeConsoleDrawer();
@@ -1047,7 +1130,7 @@
   }
 
   // ===================================================================
-  // 4. PUSH / PULL COMPLETO CON SUPABASE (INCLUYE SEMANALES + UNILATERAL)
+  // 5. PUSH / PULL COMPLETO CON SUPABASE
   // ===================================================================
   async function pushLocalToCloud(showFeedback = false) {
     if (!sb || !currentUser || !currentProfile || isSyncing) return;
@@ -1057,7 +1140,6 @@
       const pid = activeLocalPid;
       const nowIso = new Date().toISOString();
 
-      // 1) Training Logs
       const logs = readLS(pKey(pid, 'logs'), []);
       if (logs.length > 0) {
         const logMap = new Map();
@@ -1084,7 +1166,6 @@
         }
       }
 
-      // 2) Readiness
       const readiness = readLS(pKey(pid, 'readiness'), {});
       const rEntries = Object.entries(readiness);
       if (rEntries.length > 0) {
@@ -1102,7 +1183,6 @@
         }
       }
 
-      // 3) Body Logs
       const bodyLogs = readLS(pKey(pid, 'bodyLogs'), []);
       if (bodyLogs.length > 0) {
         const bodyMap = new Map();
@@ -1124,7 +1204,6 @@
         }
       }
 
-      // 4) LISS Logs
       const lissLogs = readLS(pKey(pid, 'lissLogs'), []);
       for (const l of lissLogs) {
         if (!l || !l.date) continue;
@@ -1140,7 +1219,6 @@
         if (error) throw error;
       }
 
-      // 5) Setup Memos & Images
       const memos = readLS(pKey(pid, 'setupMemos'), {});
       const imgs = readLS(pKey(pid, 'exerciseImages'), {});
       const exNames = new Set([...Object.keys(memos), ...Object.keys(imgs)]);
@@ -1156,12 +1234,10 @@
         if (error) throw error;
       }
 
-      // 6) Templates, Swaps, Weekly Templates y Unilateral Prefs
       const templateItems = readLS(pKey(pid, 'templateItems'), {});
       const weeklyTemplateItems = readLS(pKey(pid, 'weeklyTemplateItems'), {});
       const unilateralPrefs = readLS(pKey(pid, 'unilateralPrefs'), {});
       const swaps = readLS(pKey(pid, 'swaps'), {});
-
       const tplRows = Object.entries(templateItems).map(([tplId, items]) => ({
         user_id: uid,
         template_id: tplId,
@@ -1194,11 +1270,9 @@
         updated_by: uid,
         updated_at: nowIso
       });
-
       const { error: tplErr } = await sb.from('routine_templates').upsert(tplRows, { onConflict: 'user_id,template_id' });
       if (tplErr) throw tplErr;
 
-      // 7) Schedules (permanente + excepciones por semana)
       const permSched = readLS(pKey(pid, 'permSchedule'), null);
       if (permSched) {
         await sb.from('weekly_schedules').delete().eq('user_id', uid).is('week_start_date', null);
@@ -1210,7 +1284,6 @@
         });
         if (schedErr) throw schedErr;
       }
-
       const weeklySched = readLS(pKey(pid, 'weeklySchedule'), {});
       for (const [weekDate, activeDays] of Object.entries(weeklySched || {})) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(weekDate)) continue;
@@ -1248,7 +1321,6 @@
         sb.from('routine_templates').select('*').eq('user_id', uid),
         sb.from('weekly_schedules').select('*').eq('user_id', uid)
       ]);
-
       if (logsRes.data && logsRes.data.length > 0) {
         writeLS(pKey(pid, 'logs'), logsRes.data.map(r => ({
           date: r.log_date,
@@ -1257,7 +1329,6 @@
           sets: Array.isArray(r.sets) ? r.sets : []
         })));
       }
-
       if (readRes.data && readRes.data.length > 0) {
         const obj = {};
         readRes.data.forEach(r => {
@@ -1271,7 +1342,6 @@
         });
         writeLS(pKey(pid, 'readiness'), obj);
       }
-
       if (bodyRes.data && bodyRes.data.length > 0) {
         writeLS(pKey(pid, 'bodyLogs'), bodyRes.data.map(b => ({
           date: b.log_date,
@@ -1279,7 +1349,6 @@
           kcal: b.kcal || null
         })));
       }
-
       if (lissRes.data && lissRes.data.length > 0) {
         writeLS(pKey(pid, 'lissLogs'), lissRes.data.map(l => ({
           date: l.log_date,
@@ -1289,7 +1358,6 @@
           distanceKm: Number(l.distance_km)
         })));
       }
-
       if (prefsRes.data && prefsRes.data.length > 0) {
         const memos = {}, imgs = {};
         prefsRes.data.forEach(p => {
@@ -1299,12 +1367,10 @@
         writeLS(pKey(pid, 'setupMemos'), memos);
         writeLS(pKey(pid, 'exerciseImages'), imgs);
       }
-
       if (tplRes.data && tplRes.data.length > 0) {
         const tplItems = {};
         let swaps = {}, setCounts = {};
         let weeklyTpls = null, uniPrefs = null;
-
         tplRes.data.forEach(t => {
           if (t.template_id === '__swaps__') swaps = t.swaps || {};
           else if (t.template_id === '__coach_live__') setCounts = t.swaps || {};
@@ -1312,14 +1378,12 @@
           else if (t.template_id === '__unilateral_prefs__') uniPrefs = t.swaps || {};
           else tplItems[t.template_id] = t.items || [];
         });
-
         if (Object.keys(tplItems).length > 0) writeLS(pKey(pid, 'templateItems'), tplItems);
         if (Object.keys(swaps).length > 0) writeLS(pKey(pid, 'swaps'), swaps);
         if (Object.keys(setCounts).length > 0) setCoachSetCounts(pid, setCounts);
         if (weeklyTpls !== null) writeLS(pKey(pid, 'weeklyTemplateItems'), weeklyTpls);
         if (uniPrefs !== null) writeLS(pKey(pid, 'unilateralPrefs'), uniPrefs);
       }
-
       if (schedRes.data && schedRes.data.length > 0) {
         const weekly = readLS(pKey(pid, 'weeklySchedule'), {});
         schedRes.data.forEach(s => {
@@ -1328,7 +1392,6 @@
         });
         writeLS(pKey(pid, 'weeklySchedule'), weekly);
       }
-
       writeLS(pKey(pid, 'lastCoachSyncTs'), Date.now());
       if (reloadAfter) {
         notify('Datos descargados. Actualizando vista...');
@@ -1343,18 +1406,23 @@
   }
 
   // ===================================================================
-  // 5. REALTIME (ENCIENDE "!" ROJO EN PANTALLA + TARJETA ROJA EN MENÚ)
+  // 6. REALTIME CON RECONEXIÓN AUTOMÁTICA PARA PWA MÓVIL
   // ===================================================================
-  function subscribeRealtime() {
-    if (!sb || realtimeChannel || !currentUser) return;
+  function subscribeRealtime(forceRestart = false) {
+    if (!sb || !currentUser) return;
+    if (realtimeChannel && !forceRestart) return;
+    if (realtimeChannel) {
+      try { sb.removeChannel(realtimeChannel); } catch {}
+      realtimeChannel = null;
+    }
     realtimeChannel = sb
-      .channel('fittracker-live-sync')
+      .channel(`fittracker-live-sync-${Date.now()}`)
       .on('postgres_changes', {
         event: '*', schema: 'public', table: 'routine_templates',
         filter: `user_id=eq.${currentUser.id}`
       }, (payload) => {
         if (payload?.new?.updated_by && payload.new.updated_by !== currentUser.id) {
-          triggerCoachUpdateAlert('Modificación recibida: tu Coach ajustó un ejercicio, serie o superserie. Pulsa Actualizar para cargarlo sin perder tus pesos.');
+          triggerCoachUpdateAlert('Tu Coach actualizó tu rutina (ejercicios, series o superseries). Pulsa Actualizar para cargarla sin perder tus pesos.');
         }
       })
       .on('postgres_changes', {
@@ -1362,14 +1430,24 @@
         filter: `user_id=eq.${currentUser.id}`
       }, (payload) => {
         if (payload?.new?.updated_by && payload.new.updated_by !== currentUser.id) {
-          triggerCoachUpdateAlert('Modificación recibida: tu Coach actualizó los días de entrenamiento. Pulsa Actualizar para aplicar las fechas.');
+          triggerCoachUpdateAlert('Tu Coach actualizó tus días de entrenamiento y descanso. Pulsa Actualizar para aplicar las fechas.');
         }
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => {
+            if (currentUser && navigator.onLine) {
+              subscribeRealtime(true);
+              checkPendingCoachUpdates();
+            }
+          }, 4000);
+        }
+      });
   }
 
   // ===================================================================
-  // 6. ANALÍTICAS ORDENADAS + VOLUMEN UNILATERAL / MYO-REPS UNIFICADO
+  // 7. ANALÍTICAS ORDENADAS + NOMBRES UNIFICADOS + VOLUMEN UNILATERAL
   // ===================================================================
   function getLast7DaysSetsByMuscle() {
     if (typeof trainingLogs === 'undefined' || typeof getMuscleForExercise !== 'function') return {};
@@ -1379,7 +1457,7 @@
     const counts = {};
     trainingLogs.forEach(l => {
       if (!l || !l.date || l.date < cutoffStr) return;
-      const m = getMuscleForExercise(l.exercise);
+      const m = getMuscleForExercise(canonicalEx(l.exercise));
       counts[m] = (counts[m] || 0) + (Array.isArray(l.sets) ? l.sets.length : 0);
     });
     return counts;
@@ -1420,7 +1498,7 @@
         const mFilter = document.getElementById('chart-exercise-muscle-filter');
         if (!mFilter || typeof trainingLogs === 'undefined') return;
         const prevFilter = mFilter.value;
-        const uniqueEx = [...new Set(trainingLogs.map(l => l.exercise))];
+        const uniqueEx = [...new Set(trainingLogs.map(l => canonicalEx(l.exercise)))];
         const byMuscle = {};
         uniqueEx.forEach(ex => {
           const m = getMuscleForExercise(ex);
@@ -1438,13 +1516,12 @@
 
     if (typeof window.renderMuscleAnalyticsPanel === 'function' && !window.renderMuscleAnalyticsPanel.__ftPatched) {
       window.renderMuscleAnalyticsPanel = function (muscle, containerEl) {
-        const mLogs = trainingLogs.filter(l => getMuscleForExercise(l.exercise) === muscle);
+        const mLogs = trainingLogs.filter(l => getMuscleForExercise(canonicalEx(l.exercise)) === muscle);
         const byDate = {}, byExercise = {};
-
         mLogs.forEach(l => {
+          const exCanon = canonicalEx(l.exercise);
           if (!byDate[l.date]) byDate[l.date] = { volume: 0, sets: 0 };
           let logVol = 0, topSet = null, topScore = -1;
-
           (l.sets || []).forEach(s => {
             logVol += getSetVolumeSafe(s);
             const w = parseFloat(s.weight) || 0;
@@ -1457,14 +1534,12 @@
               topSet = s;
             }
           });
-
           byDate[l.date].volume += logVol;
           byDate[l.date].sets += (l.sets || []).length;
-
-          if (!byExercise[l.exercise]) {
-            byExercise[l.exercise] = { name: l.exercise, sessions: 0, best1RM: 0, lastDate: '', lastTop: '—' };
+          if (!byExercise[exCanon]) {
+            byExercise[exCanon] = { name: exCanon, sessions: 0, best1RM: 0, lastDate: '', lastTop: '—' };
           }
-          const rec = byExercise[l.exercise];
+          const rec = byExercise[exCanon];
           rec.sessions += 1;
           (l.sets || []).forEach(s => {
             if (isExcluded1RMTech(s.technique)) return;
@@ -1482,12 +1557,10 @@
             rec.lastTop = formatTopSetLabel(topSet);
           }
         });
-
         const dates = Object.keys(byDate).sort();
         const weeklySets = getLast7DaysSetsByMuscle()[muscle] || 0;
         const pctWeekly = Math.min(100, Math.round((weeklySets / 16) * 100));
         const exList = Object.values(byExercise).sort((a, b) => b.sessions - a.sessions);
-
         containerEl.innerHTML = `
           <div class="bg-[#131c2e] rounded-2xl p-3.5 border border-slate-800 space-y-2">
             <div class="flex items-center justify-between text-xs">
@@ -1525,7 +1598,6 @@
             `).join('')}
           </div>
         `;
-
         const ctx = document.getElementById('tab-ex-chart').getContext('2d');
         if (typeof tabChartInstance !== 'undefined' && tabChartInstance) tabChartInstance.destroy();
         tabChartInstance = new Chart(ctx, {
@@ -1556,14 +1628,14 @@
   }
 
   // ===================================================================
-  // 7. GUÍA TÉCNICA ENRIQUECIDA + CONTROLES ONE-HAND + BLOQUEO GUARDADOS
+  // 8. GUÍA TÉCNICA ENRIQUECIDA + CONTROLES ONE-HAND + BLOQUEO GUARDADOS
   // ===================================================================
   function getRichGuideForExercise(exName) {
-    const key = normName(exName);
+    const key = normName(canonicalEx(exName));
     let nippardEntry = null;
     if (typeof nippardExerciseDB !== 'undefined') {
       for (const m in nippardExerciseDB) {
-        const found = nippardExerciseDB[m].find(e => normName(e.name) === key);
+        const found = nippardExerciseDB[m].find(e => normName(canonicalEx(e.name)) === key);
         if (found) { nippardEntry = found; break; }
       }
     }
@@ -1582,14 +1654,12 @@
     const container = document.getElementById('exercises-list');
     if (!container || typeof getCurrentDayResolved !== 'function') return;
 
-    // 1) Enriquecer Guía Técnica
     const guideButtons = container.querySelectorAll('button[onclick^="toggleGuide("]');
     guideButtons.forEach(btn => {
       const mb3 = btn.closest('.mb-3');
       if (!mb3) return;
       const guideBox = mb3.querySelector('.border-blue-500\\/25');
       if (!guideBox || guideBox.dataset.ftRichGuide) return;
-
       const imgBtn = mb3.querySelector('button[onclick^="openImageModal("]');
       let exName = '';
       if (imgBtn) {
@@ -1631,13 +1701,11 @@
     const item = items[currentExerciseIdx];
     if (!item) return;
 
-    // 2) Bloqueo visual si el ejercicio ya fue guardado en la fecha seleccionada
     const selectedDate = typeof window.getSelectedDateStr === 'function' ? window.getSelectedDateStr() : getTodayStr();
     const lockKey = `${selectedDate}::${item.id}`;
     const isDone = typeof isItemLoggedToday === 'function' && isItemLoggedToday(item);
-
     if (isDone && !unlockedSlotsToday[lockKey]) {
-      const card = container.firstElementChild;
+      const card = container.querySelector('.rounded-3xl') || container.firstElementChild;
       if (card && !card.querySelector('.ft-lock-banner')) {
         const banner = document.createElement('div');
         banner.className = 'ft-lock-banner mb-3 p-3 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-between gap-2';
@@ -1660,19 +1728,15 @@
       return;
     }
 
-    // 3) Controles one-hand (-2.5, +2.5, Ant) compatibles con ftUpdateSetField y updateSetData
     const weightInputs = container.querySelectorAll('input[oninput*="\'weight\'"]');
     weightInputs.forEach(inp => {
       const rowWrap = inp.closest('.mb-2\\.5') || inp.closest('.mb-2') || inp.parentElement?.parentElement;
       if (!rowWrap || rowWrap.querySelector('.ft-onehand-bar')) return;
-
       const attr = inp.getAttribute('oninput') || '';
       const match = attr.match(/(?:ftUpdateSetField|updateSetData)\('(.+)',\s*(\d+),\s*'weight'/);
       if (!match) return;
-
       const key = match[1];
       const sIdx = parseInt(match[2], 10);
-
       const bar = document.createElement('div');
       bar.className = 'ft-onehand-bar flex items-center gap-1.5 mt-1 pl-6';
       bar.innerHTML = `
@@ -1690,9 +1754,10 @@
   }
 
   // ===================================================================
-  // 8. HOOKS GLOBALES (FECHAS, DELOAD, SWAPS, SERIES, TABS)
+  // 9. HOOKS GLOBALES (BOTÓN MAESTRO ENVIAR A ARIEL, DELOAD, SWAPS, TABS)
   // ===================================================================
   function attachAppUpgradesAndHooks() {
+    // Reemplazar el modal antiguo de WhatsApp por el panel de Envío Maestro a Ariel
     if (typeof window.openCoachSyncModal === 'function' && !window.openCoachSyncModal.__ftPatched) {
       window.openCoachSyncModal = function (mode) {
         if (typeof closeConsoleDrawer === 'function') closeConsoleDrawer();
@@ -1701,18 +1766,25 @@
         const desc = document.getElementById('coach-sync-desc');
         const ta = document.getElementById('coach-sync-textarea');
         const btn = document.getElementById('coach-sync-action-btn');
-        title.innerText = 'Enviar Cambios de Fechas';
-        desc.innerText = 'Sincroniza el Cambio de días directamente por la nube hacia Ariel (le aparecerá la alerta ! roja para actualizar).';
-        const payload = {
-          v: 2,
-          type: 'dates_only',
-          target: 'ariel',
-          weeklySchedule: readLS(pKey('ariel', 'weeklySchedule'), {}),
-          permSchedule: readLS(pKey('ariel', 'permSchedule'), null)
-        };
-        ta.value = 'FTD1:' + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
-        ta.readOnly = true;
-        btn.innerText = 'Enviar fechas a Ariel';
+
+        title.innerText = 'Enviar cambios a Ariel';
+        desc.innerText = 'Sincroniza en vivo hacia la app de Ariel todos los cambios que realizaste: ejercicios, superseries (creadas o separadas), series, días de entrenamiento y días de descanso. Sus pesos de hoy no se borran.';
+
+        if (ta) {
+          ta.readOnly = true;
+          ta.value = [
+            'Incluye todo en un solo envío:',
+            '• Cambios y reemplazos de ejercicios',
+            '• Super Series creadas o separadas',
+            '• Ejercicios extra agregados o quitados',
+            '• Número de series y modo Der. / Izq.',
+            '• Días de entrenamiento y descanso (semanales y permanentes)'
+          ].join('\n');
+        }
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = 'Enviar todos los cambios a Ariel';
+        }
         const m = document.getElementById('coach-sync-modal');
         if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
       };
@@ -1721,9 +1793,11 @@
 
     if (typeof window.executeCoachSyncAction === 'function' && !window.executeCoachSyncAction.__ftPatched) {
       window.executeCoachSyncAction = async function () {
-        const pushed = await pushArielDatesToCloud();
+        const btn = document.getElementById('coach-sync-action-btn');
+        if (btn) { btn.disabled = true; btn.innerText = 'Enviando a Ariel...'; }
+        await pushAllChangesToAriel();
+        if (btn) { btn.disabled = false; btn.innerText = 'Enviar todos los cambios a Ariel'; }
         if (typeof closeCoachSyncModal === 'function') closeCoachSyncModal();
-        notify(pushed ? '¡Fechas enviadas a Ariel en vivo!' : 'Sin conexión para enviar fechas', !pushed);
       };
       window.executeCoachSyncAction.__ftPatched = true;
     }
@@ -1765,46 +1839,6 @@
       window.rerenderCurrentDay.__ftPatched = true;
     }
 
-    if (typeof window.transitionExerciseStage === 'function' && !window.transitionExerciseStage.__ftPatched) {
-      const origTrans = window.transitionExerciseStage;
-      window.transitionExerciseStage = function () {
-        const res = origTrans.apply(this, arguments);
-        setTimeout(enhanceRenderedWorkoutCard, 380);
-        return res;
-      };
-      window.transitionExerciseStage.__ftPatched = true;
-    }
-
-    if (typeof window.ensureSlotInputs === 'function' && !window.ensureSlotInputs.__ftPatched) {
-      const origEnsure = window.ensureSlotInputs;
-      window.ensureSlotInputs = function (slotId, exerciseName) {
-        const arr = origEnsure.apply(this, arguments);
-        const target = parseInt(getCoachSetCounts(viewingProfileId)[exerciseName], 10);
-        if (target && target > 0 && Array.isArray(arr)) {
-          const isUni = typeof window.isUnilateralExercise === 'function' && window.isUnilateralExercise(exerciseName);
-          while (arr.length < target) {
-            const last = arr[arr.length - 1] || { weight: '', reps: '', rir: '1' };
-            arr.push({
-              weight: last.weight ?? '',
-              reps: '',
-              repsR: '',
-              repsL: '',
-              myoReps: '',
-              myoRepsR: '',
-              myoRepsL: '',
-              unilateral: isUni,
-              rir: last.rir ?? '1',
-              technique: 'normal',
-              techNote: '',
-              done: false
-            });
-          }
-        }
-        return arr;
-      };
-      window.ensureSlotInputs.__ftPatched = true;
-    }
-
     if (typeof window.getOverloadSuggestion === 'function' && !window.getOverloadSuggestion.__ftPatched) {
       const origOverload = window.getOverloadSuggestion;
       window.getOverloadSuggestion = function () {
@@ -1816,49 +1850,31 @@
       window.getOverloadSuggestion.__ftPatched = true;
     }
 
-    if (typeof window.addSet === 'function' && !window.addSet.__ftPatched) {
-      const origAdd = window.addSet;
-      window.addSet = function (key) {
-        origAdd.apply(this, arguments);
-        if (typeof isAdminSession !== 'undefined' && isAdminSession) {
-          const exName = (key || '').split('::')[1];
-          const len = activeExerciseInputs[key]?.length;
-          if (exName && len) {
-            const aCounts = getCoachSetCounts('ariel');
-            aCounts[exName] = len;
-            setCoachSetCounts('ariel', aCounts);
-            pushArielRoutineStructureToCloud(`+1 serie en ${exName}`);
-          }
-        }
-      };
-      window.addSet.__ftPatched = true;
-    }
-
     if (typeof window.removeSet === 'function' && !window.removeSet.__ftPatched) {
       const origRem = window.removeSet;
       window.removeSet = function (key) {
         origRem.apply(this, arguments);
         if (typeof isAdminSession !== 'undefined' && isAdminSession) {
-          const exName = (key || '').split('::')[1];
+          const exName = canonicalEx((key || '').split('::')[1]);
           const len = activeExerciseInputs[key]?.length;
           if (exName && len) {
-            const aCounts = getCoachSetCounts('ariel');
-            aCounts[exName] = len;
-            setCoachSetCounts('ariel', aCounts);
-            pushArielRoutineStructureToCloud(`Ajuste de series en ${exName}`);
+            window.FitCloud.recordArielSetCount(exName, len);
           }
         }
       };
       window.removeSet.__ftPatched = true;
     }
 
+    // Al cambiar un ejercicio: guarda localmente (y en Ariel si estás en su perfil o coincide)
+    // y marca cambios pendientes para el botón maestro "Enviar cambios a Ariel"
     if (typeof window.changeSlotExercise === 'function' && !window.changeSlotExercise.__ftPatched) {
       const origSwap = window.changeSlotExercise;
       window.changeSlotExercise = function (slotId, newName) {
-        origSwap.apply(this, arguments);
+        const canonNew = canonicalEx(newName);
+        origSwap.call(this, slotId, canonNew);
         if (typeof isAdminSession !== 'undefined' && isAdminSession) {
           if (viewingProfileId === 'ariel') {
-            pushArielRoutineStructureToCloud(`Cambio a ${newName}`);
+            window.FitCloud.markPendingArielChanges();
           } else if (viewingProfileId === 'alvaro') {
             const { dayInfo } = getCurrentDayResolved();
             const items = getDayItemsByTemplate('alvaro', dayInfo.templateId);
@@ -1873,9 +1889,9 @@
               const arielSlotId = findMatchingArielSlot(baseName);
               if (arielSlotId) {
                 const aSwaps = readLS(pKey('ariel', 'swaps'), {});
-                aSwaps[arielSlotId] = newName;
+                aSwaps[arielSlotId] = canonNew;
                 writeLS(pKey('ariel', 'swaps'), aSwaps);
-                pushArielRoutineStructureToCloud(`Cambio a ${newName}`);
+                window.FitCloud.markPendingArielChanges();
               }
             }
           }
@@ -1885,69 +1901,13 @@
       window.changeSlotExercise.__ftPatched = true;
     }
 
-    if (typeof window.confirmCombineExercises === 'function' && !window.confirmCombineExercises.__ftPatched) {
-      const origComb = window.confirmCombineExercises;
-      window.confirmCombineExercises = function () {
-        origComb.apply(this, arguments);
-        if (typeof isAdminSession !== 'undefined' && isAdminSession) {
-          const syncCb = document.getElementById('combine-sync-ariel');
-          if (viewingProfileId === 'ariel' || !syncCb || syncCb.checked) {
-            pushArielRoutineStructureToCloud('Nueva Super Serie');
-          }
-        }
-        scheduleOwnCloudPush(350);
-      };
-      window.confirmCombineExercises.__ftPatched = true;
-    }
-
-    if (typeof window.ungroupSuperset === 'function' && !window.ungroupSuperset.__ftPatched) {
-      const origUngroup = window.ungroupSuperset;
-      window.ungroupSuperset = function () {
-        const res = origUngroup.apply(this, arguments);
-        if (typeof isAdminSession !== 'undefined' && isAdminSession && viewingProfileId === 'ariel') {
-          pushArielRoutineStructureToCloud('Super Serie separada');
-        }
-        scheduleOwnCloudPush(350);
-        return res;
-      };
-      window.ungroupSuperset.__ftPatched = true;
-    }
-
-    if (typeof window.resetDayLayout === 'function' && !window.resetDayLayout.__ftPatched) {
-      const origReset = window.resetDayLayout;
-      window.resetDayLayout = function () {
-        const res = origReset.apply(this, arguments);
-        if (typeof isAdminSession !== 'undefined' && isAdminSession && viewingProfileId === 'ariel') {
-          pushArielRoutineStructureToCloud('Rutina restaurada');
-        }
-        scheduleOwnCloudPush(350);
-        return res;
-      };
-      window.resetDayLayout.__ftPatched = true;
-    }
-
-    if (typeof window.saveScheduleChanges === 'function' && !window.saveScheduleChanges.__ftPatched) {
-      const origSched = window.saveScheduleChanges;
-      window.saveScheduleChanges = function () {
-        origSched.apply(this, arguments);
-        if (typeof isAdminSession !== 'undefined' && isAdminSession) {
-          const syncCb = document.getElementById('schedule-sync-ariel');
-          if (viewingProfileId === 'ariel' || !syncCb || syncCb.checked) {
-            pushArielDatesToCloud();
-          }
-        }
-        scheduleOwnCloudPush(350);
-      };
-      window.saveScheduleChanges.__ftPatched = true;
-    }
-
     ['saveSlotData', 'saveSupersetData', 'saveBodyLog', 'saveLissLog', 'saveReadiness', 'saveSetupMemo', 'resetExerciseSwap'].forEach(name => {
       if (typeof window[name] === 'function' && !window[name].__ftAutoSync) {
         const orig = window[name];
         window[name] = function () {
           const res = orig.apply(this, arguments);
           if (name === 'resetExerciseSwap' && typeof isAdminSession !== 'undefined' && isAdminSession && viewingProfileId === 'ariel') {
-            pushArielRoutineStructureToCloud('Ejercicio restaurado');
+            window.FitCloud.markPendingArielChanges();
           }
           scheduleOwnCloudPush(350);
           return res;
@@ -1971,7 +1931,7 @@
   }
 
   // ===================================================================
-  // 9. AUTENTICACIÓN, VISIBILIDAD Y API window.FitCloud
+  // 10. AUTENTICACIÓN, VISIBILIDAD Y API window.FitCloud
   // ===================================================================
   async function loadUserSession() {
     if (!sb) return;
@@ -1988,8 +1948,9 @@
     activeLocalPid = resolveLocalPid(currentProfile);
     await loadTraineeProfile();
     updateCloudUI();
-    subscribeRealtime();
+    subscribeRealtime(true);
     checkPendingCoachUpdates();
+    startFastUpdatePolling();
   }
 
   function renderBetaNotesList() {
@@ -2025,15 +1986,25 @@
     },
     applyCoachUpdate: applyCoachUpdateSafely,
     syncOwnCloud: scheduleOwnCloudPush,
+    pushAllChangesToAriel,
     pushArielStructure: pushArielRoutineStructureToCloud,
     pushArielDates: pushArielDatesToCloud,
-    notifyArielSetCount(exName, len) {
+    markPendingArielChanges() {
+      if (typeof isAdminSession === 'undefined' || !isAdminSession) return;
+      hasUnsentArielChanges = true;
+      updateMasterSendButtonUI();
+    },
+    recordArielSetCount(exName, len) {
       if (typeof isAdminSession === 'undefined' || !isAdminSession) return;
       if (!exName || !len) return;
+      const canon = canonicalEx(exName);
       const aCounts = getCoachSetCounts('ariel');
-      aCounts[exName] = len;
+      aCounts[canon] = len;
       setCoachSetCounts('ariel', aCounts);
-      pushArielRoutineStructureToCloud(`Ajuste de series en ${exName}`);
+      this.markPendingArielChanges();
+    },
+    notifyArielSetCount(exName, len) {
+      this.recordArielSetCount(exName, len);
     },
     enhanceCard: enhanceRenderedWorkoutCard,
     async login() {
@@ -2065,6 +2036,7 @@
       if (!sb) return;
       await sb.auth.signOut();
       if (realtimeChannel) { sb.removeChannel(realtimeChannel); realtimeChannel = null; }
+      if (pollIntervalId) { clearInterval(pollIntervalId); pollIntervalId = null; }
       currentUser = null;
       currentProfile = null;
       traineeProfile = null;
@@ -2110,9 +2082,8 @@
       const exSelect = document.getElementById('chart-exercise-select');
       if (!mFilter || !exSelect || typeof trainingLogs === 'undefined') return;
       const chosen = mFilter.value || 'ALL';
-      const uniqueEx = [...new Set(trainingLogs.map(l => l.exercise))];
+      const uniqueEx = [...new Set(trainingLogs.map(l => canonicalEx(l.exercise)))];
       const prevEx = exSelect.value;
-
       const byMuscle = {};
       uniqueEx.forEach(ex => {
         const m = getMuscleForExercise(ex);
@@ -2120,7 +2091,6 @@
         if (!byMuscle[m]) byMuscle[m] = [];
         byMuscle[m].push(ex);
       });
-
       exSelect.innerHTML = '';
       Object.keys(byMuscle).sort((a, b) => a.localeCompare(b)).forEach(m => {
         const og = document.createElement('optgroup');
@@ -2133,7 +2103,6 @@
         });
         exSelect.appendChild(og);
       });
-
       if (prevEx && [...exSelect.options].some(o => o.value === prevEx)) exSelect.value = prevEx;
       if (triggerRender && typeof updateAnalyticsTab === 'function') updateAnalyticsTab();
     },
@@ -2186,12 +2155,18 @@
     patchAnalytics();
     attachAppUpgradesAndHooks();
     loadUserSession();
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') checkPendingCoachUpdates();
-    });
-    window.addEventListener('online', () => {
+
+    const triggerWakeSync = () => {
+      if (!currentUser || !navigator.onLine) return;
+      subscribeRealtime(true);
       checkPendingCoachUpdates();
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') triggerWakeSync();
     });
+    window.addEventListener('focus', triggerWakeSync);
+    window.addEventListener('online', triggerWakeSync);
   }
 
   if (document.readyState === 'loading') {
