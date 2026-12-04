@@ -1,7 +1,7 @@
 /* ===================================================================
-   FitTracker v2.2.1 - Service Worker (Network-First + Auto-Update)
+   FitTracker v2.2.2 - Service Worker (Network-First + Auto-Update)
    =================================================================== */
-const CACHE_NAME = 'fittracker-v2.2.1';
+const CACHE_NAME = 'fittracker-v2.2.2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -39,29 +39,18 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
-
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(req, { cache: 'no-cache' })
+    fetch(req)
       .then((networkRes) => {
         if (networkRes && networkRes.status === 200) {
-          const resClone = networkRes.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, resClone));
+          const copy = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }
         return networkRes;
       })
-      .catch(() => {
-        return caches.match(req).then((cachedRes) => {
-          if (cachedRes) return cachedRes;
-          if (req.mode === 'navigate') {
-            return caches.match('./index.html').then((indexRes) => {
-              return indexRes || new Response('Sin conexión', { status: 503, statusText: 'Offline' });
-            });
-          }
-          return new Response('', { status: 503, statusText: 'Offline' });
-        });
-      })
+      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
   );
 });
