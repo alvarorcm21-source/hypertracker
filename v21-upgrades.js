@@ -1,21 +1,23 @@
 /* =====================================================================
-   FITTRACKER UPGRADE MODULE — v2.2.1 (Audit-Clean)
-   Cierra todos los bugs de la auditoría:
-   1) Firma segura en resolveWeekSchedule(pid, weekIdOrMap)
-   2) IDs de técnicas 100% alineados con SET_TECHNIQUES (lp, ds, myo, ecc)
-   3) saveScheduleChanges('week') guarda en semana seleccionada + sync Ariel
-   4) Hooks de nube completos para +Ejercicio, Quitar, +Serie, Separar y Restaurar
-   5) Unilateral (Der./Izq.) + Myo-Reps inmediato + volumen unificado en Analíticas
-   6) Lectura y guardado en la fecha seleccionada (DD/MM) con banner de aviso
-   7) Export/Import JSON completo (v2.2.1) + Swipe táctil izquierda/derecha
+   FITTRACKER UPGRADE MODULE — v2.2.2
+   Novedades v2.2.2:
+   1) Unificación de nombres de ejercicios al estándar de Álvaro,
+      respetando 100% los registros previos de Ariel sin perder historial
+   2) Separar Super Series siempre disponible para el Coach (base,
+      permanentes y semanales)
+   3) Eliminación completa del gesto swipe y de la animación superpuesta
+      (corrige el bug visual de borde cortado y ejercicios repetidos)
+   4) Flechas laterales centradas (◀ / ▶) a los lados de cada tarjeta
+      para cambiar de ejercicio sin tener que subir
+   5) Integración con el botón maestro "Enviar cambios a Ariel"
    ===================================================================== */
 (function () {
   'use strict';
 
-  const UPGRADE_VERSION = 'v2.2.1';
+  const UPGRADE_VERSION = 'v2.2.2';
 
   // ===================================================================
-  // 0. CONSTANTES: ZONAS, TÉCNICAS ALINEADAS Y EJERCICIOS UNILATERALES
+  // 0. CONSTANTES: ZONAS, TÉCNICAS, ALIAS UNIFICADOS Y UNILATERALES
   // ===================================================================
   const BODY_ZONES = {
     'Brazos': ['Bíceps', 'Tríceps', 'Hombros', 'Antebrazo', 'Agarre y Core'],
@@ -23,7 +25,17 @@
     'Piernas': ['Cuádriceps', 'Isquiosurales', 'Glúteos', 'Abductores', 'Aductores', 'Gemelos']
   };
 
-  // Mismos IDs exactos que SET_TECHNIQUES en index.html (lp, ds, myo, ecc)
+  // Estándar de nombres (sesión de Álvaro) -> conserva intactos los registros previos de Ariel
+  const EXERCISE_NAME_ALIASES = {
+    'remo con apoyo en pecho': 'Remo en T',
+    'remo en t con apoyo al pecho': 'Remo en T',
+    'sentadilla barra baja / prensa pesada': 'Sentadilla con barra',
+    'dominadas lastradas / jalon pesado': 'Dominadas / Jalón al pecho',
+    'prensa de piernas / bulgara': 'Prensa con Pies Arriba',
+    'crunches abdominales': 'Crunches en Máquina',
+    'curl de isquios acostado': 'Curl de Isquios Sentado'
+  };
+
   const FT_TECHS = {
     normal: { id: 'normal', label: 'Normal', short: '', badge: '', cls: '', beyondFailure: false, exclude1RM: false },
     lp: { id: 'lp', label: 'Parciales largas', short: 'LP', badge: 'Parciales', cls: 'bg-purple-500/20 text-purple-300 border-purple-400/40', beyondFailure: true, exclude1RM: true },
@@ -54,7 +66,6 @@
     'curl bayesiano en polea',
     'curl concentrado',
     'extension katana en polea',
-    'prensa de piernas / bulgara',
     'sentadilla bulgara (enfoque gluteo)',
     'zancadas caminando (lunges)',
     'patada de gluteo en polea',
@@ -75,10 +86,20 @@
   let ftZoneChartInstance = null;
 
   // ===================================================================
-  // 1. HELPERS SEGUROS Y MOTOR DE FECHAS 100% LOCAL
+  // 1. HELPERS SEGUROS, CANONICALIZACIÓN Y MOTOR DE FECHAS 100% LOCAL
   // ===================================================================
   function norm(str) {
     return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  }
+
+  function canonicalName(name) {
+    const raw = String(name || '').trim();
+    if (!raw) return '';
+    return EXERCISE_NAME_ALIASES[norm(raw)] || raw;
+  }
+
+  function sameExercise(a, b) {
+    return norm(canonicalName(a)) === norm(canonicalName(b));
   }
 
   function escHtml(str) {
@@ -176,7 +197,7 @@
     try {
       localStorage.setItem(key, JSON.stringify(val));
     } catch (e) {
-      console.error('[FitTracker v2.2.1] Error guardando localStorage:', e);
+      console.error('[FitTracker v2.2.2] Error guardando localStorage:', e);
     }
   }
 
@@ -198,20 +219,16 @@
     else console.log(msg);
   }
 
-  function syncCloudAfterChange({ pushArielStructureReason = null, pushArielDates = false } = {}) {
+  function syncCloudAfterChange({ affectsAriel = false } = {}) {
     if (!window.FitCloud) return;
     if (typeof window.FitCloud.syncOwnCloud === 'function') {
       window.FitCloud.syncOwnCloud(350);
     }
-    if (pushArielStructureReason && typeof window.FitCloud.pushArielStructure === 'function') {
-      window.FitCloud.pushArielStructure(pushArielStructureReason);
-    }
-    if (pushArielDates && typeof window.FitCloud.pushArielDates === 'function') {
-      window.FitCloud.pushArielDates();
+    if (affectsAriel && typeof window.FitCloud.markPendingArielChanges === 'function') {
+      window.FitCloud.markPendingArielChanges();
     }
   }
 
-  // Exponer helpers de fecha blindados
   window.getTodayStr = getTodayLocalStr;
   window.getCurrentWeekId = getCurrentMondayYMD;
   window.getSelectedWeekId = getSelectedWeek;
@@ -219,19 +236,63 @@
   window.shiftWeekId = shiftWeekYMD;
   window.getDateForDayInWeek = getDateForDayInWeek;
   window.formatWeekRange = formatWeekRangeEs;
+  window.canonicalExerciseName = canonicalName;
+  window.sameExerciseName = sameExercise;
 
   // ===================================================================
-  // 2. BASE DE EJERCICIOS (ANTEBRAZO + DETECCIÓN UNILATERAL + VOLUMEN)
+  // 2. UNIFICACIÓN DE NOMBRES (ESTÁNDAR ÁLVARO) + UNILATERAL + VOLUMEN
   // ===================================================================
-  function ensureExtraExercisesInDB() {
-    if (typeof nippardExerciseDB === 'undefined') return;
-    if (!nippardExerciseDB['Antebrazo']) {
-      nippardExerciseDB['Antebrazo'] = [
-        { name: 'Curl de Muñeca en Polea / Barra', tier: 'S', cue: 'Flexión completa de muñeca controlando el estiramiento en los dedos' },
-        { name: 'Curl Inverso con Barra EZ', tier: 'A', cue: 'Enfoque directo en braquiorradial y extensores del antebrazo' }
-      ];
+  function unifyExerciseCatalogAndRoutines() {
+    if (typeof nippardExerciseDB !== 'undefined') {
+      if (!nippardExerciseDB['Antebrazo']) {
+        nippardExerciseDB['Antebrazo'] = [
+          { name: 'Curl de Muñeca en Polea / Barra', tier: 'S', cue: 'Flexión completa de muñeca controlando el estiramiento en los dedos' },
+          { name: 'Curl Inverso con Barra EZ', tier: 'A', cue: 'Enfoque directo en braquiorradial y extensores del antebrazo' }
+        ];
+      }
+      Object.keys(nippardExerciseDB).forEach(muscle => {
+        const seen = new Set();
+        const cleaned = [];
+        (nippardExerciseDB[muscle] || []).forEach(entry => {
+          const canon = canonicalName(entry.name);
+          const key = norm(canon);
+          if (seen.has(key)) return;
+          seen.add(key);
+          cleaned.push({ ...entry, name: canon });
+        });
+        nippardExerciseDB[muscle] = cleaned;
+      });
+    }
+
+    if (typeof BASE_ROUTINES !== 'undefined' && Array.isArray(BASE_ROUTINES.ariel)) {
+      BASE_ROUTINES.ariel.forEach(tpl => {
+        (tpl.items || []).forEach(it => {
+          if (it.isSuperset && Array.isArray(it.subExercises)) {
+            it.subExercises.forEach(sub => {
+              if (sub.name) sub.name = canonicalName(sub.name);
+            });
+          } else if (it.name) {
+            it.name = canonicalName(it.name);
+          }
+        });
+      });
     }
   }
+
+  const origGetActiveExerciseName = window.getActiveExerciseName;
+  if (typeof origGetActiveExerciseName === 'function') {
+    window.getActiveExerciseName = function (slot) {
+      return canonicalName(origGetActiveExerciseName.apply(this, arguments));
+    };
+  }
+
+  window.findTodayLogForSlot = function (slotId, exerciseName, dateStr) {
+    const targetDate = dateStr || getSelectedDateStr();
+    const logs = typeof trainingLogs !== 'undefined' ? trainingLogs : [];
+    const bySlot = logs.find(l => l.date === targetDate && l.slotId === slotId && sameExercise(l.exercise, exerciseName));
+    if (bySlot) return bySlot;
+    return logs.find(l => l.date === targetDate && (!l.slotId || l.slotId === slotId) && sameExercise(l.exercise, exerciseName)) || null;
+  };
 
   function loadUpgradeProfileState(pid) {
     ftWeeklyTemplateItems = readLS(pKey(pid, 'weeklyTemplateItems'), {});
@@ -241,7 +302,7 @@
   window.reloadUpgradeProfileState = loadUpgradeProfileState;
 
   function isUnilateralExercise(exerciseName) {
-    const key = norm(exerciseName);
+    const key = norm(canonicalName(exerciseName));
     if (typeof ftUnilateralPrefs[key] === 'boolean') return ftUnilateralPrefs[key];
     if (UNILATERAL_EXERCISES.has(key)) return true;
     return key.includes('unilateral') || key.includes('una mano') || key.includes('una pierna') || key.includes('bulgara');
@@ -250,11 +311,11 @@
 
   window.ftToggleUnilateral = function (slotKey, exerciseName) {
     const pid = getViewingPid();
-    const normEx = norm(exerciseName);
-    const next = !isUnilateralExercise(exerciseName);
+    const canon = canonicalName(exerciseName);
+    const normEx = norm(canon);
+    const next = !isUnilateralExercise(canon);
     ftUnilateralPrefs[normEx] = next;
     writeLS(pKey(pid, 'unilateralPrefs'), ftUnilateralPrefs);
-
     if (typeof activeExerciseInputs !== 'undefined' && Array.isArray(activeExerciseInputs[slotKey])) {
       activeExerciseInputs[slotKey].forEach(s => {
         s.unilateral = next;
@@ -269,11 +330,9 @@
         }
       });
     }
-    syncCloudAfterChange({
-      pushArielStructureReason: isAdmin() && pid === 'ariel' ? `Modo ${next ? 'unilateral' : 'bilateral'} en ${exerciseName}` : null
-    });
+    syncCloudAfterChange({ affectsAriel: isAdmin() && pid === 'ariel' });
     if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
-    notify(next ? `${exerciseName}: modo Der. / Izq. activado` : `${exerciseName}: modo bilateral`);
+    notify(next ? `${canon}: modo Der. / Izq. activado` : `${canon}: modo bilateral`);
   };
 
   function calcSetVolume(set) {
@@ -292,9 +351,12 @@
   window.getSetVolume = calcSetVolume;
 
   // ===================================================================
-  // 3. INYECCIÓN DE UI (SEMANAS, POR ZONA, MODAL + EJERCICIO, SWIPE)
+  // 3. INYECCIÓN DE UI (SEMANAS, POR ZONA, MODAL + EJERCICIO, SIN SWIPE)
   // ===================================================================
   function injectUIElements() {
+    const oldHint = document.getElementById('ft-swipe-hint');
+    if (oldHint) oldHint.remove();
+
     const fixedBar = document.getElementById('fixed-days-bar');
     if (fixedBar && !document.getElementById('routine-week-label')) {
       const weekBar = document.createElement('div');
@@ -443,32 +505,82 @@
       document.body.appendChild(modal);
     }
 
-    const stepper = document.getElementById('exercise-stepper');
-    if (stepper && !document.getElementById('ft-swipe-hint')) {
-      const hint = document.createElement('p');
-      hint.id = 'ft-swipe-hint';
-      hint.className = 'text-[10px] text-slate-500 text-center flex items-center justify-center gap-1 pt-0.5';
-      hint.innerHTML = `<i class="ph ph-hand-swipe-left text-xs text-slate-400"></i> Desliza a izquierda o derecha para cambiar de ejercicio`;
-      stepper.appendChild(hint);
-    }
-
     const verEl = document.getElementById('fittracker-real-version');
     if (verEl) verEl.textContent = `FitTracker ${UPGRADE_VERSION}`;
   }
 
   // ===================================================================
-  // 4. SEMANAS, SELECTOR DE DÍAS Y PLANIFICADOR (FIX BUGS 1, 3 y 7)
+  // 4. FIX BUG VISUAL: TRANSICIÓN LIMPIA + FLECHAS LATERALES CENTRADAS
+  // ===================================================================
+  window.transitionExerciseStage = function (targetIdx, _direction, isCompletedScreen = false) {
+    if (typeof cancelCardTransition === 'function') cancelCardTransition();
+    if (typeof isTransitioningCard !== 'undefined') isTransitioningCard = false;
+    currentExerciseIdx = targetIdx;
+    showCompletedScreen = Boolean(isCompletedScreen);
+    if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
+  };
+
+  function renderSideNavArrows() {
+    const stage = document.getElementById('exercises-list');
+    if (!stage || typeof getCurrentDayResolved !== 'function') return;
+
+    stage.querySelectorAll('.ft-side-nav-btn').forEach(b => b.remove());
+    stage.classList.add('relative');
+
+    const { dayInfo } = getCurrentDayResolved();
+    if (!dayInfo || !dayInfo.templateId) return;
+    const items = window.getDayItemsByTemplate(getViewingPid(), dayInfo.templateId);
+    if (!items || items.length <= 1) return;
+
+    const isCompleted = typeof showCompletedScreen !== 'undefined' && Boolean(showCompletedScreen);
+    const idx = typeof currentExerciseIdx !== 'undefined' ? currentExerciseIdx : 0;
+    const canPrev = isCompleted || idx > 0;
+    const canNext = !isCompleted && idx < items.length - 1;
+
+    const card = stage.querySelector('.rounded-3xl');
+    if (!card) return;
+    card.classList.add('relative');
+
+    if (canPrev) {
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.title = 'Ejercicio anterior';
+      prevBtn.setAttribute('aria-label', 'Ejercicio anterior');
+      prevBtn.className = 'ft-side-nav-btn absolute -left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-12 rounded-full bg-slate-900/95 hover:bg-blue-600/90 text-slate-200 hover:text-white border border-slate-700/90 shadow-lg shadow-slate-950/80 flex items-center justify-center active:scale-90 transition';
+      prevBtn.innerHTML = `<i class="ph ph-caret-left text-base font-bold"></i>`;
+      prevBtn.onclick = () => {
+        if (typeof navigateExercise === 'function') navigateExercise(-1);
+        else window.transitionExerciseStage(Math.max(0, idx - 1), 'backward', false);
+      };
+      card.appendChild(prevBtn);
+    }
+
+    if (canNext) {
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.title = 'Siguiente ejercicio';
+      nextBtn.setAttribute('aria-label', 'Siguiente ejercicio');
+      nextBtn.className = 'ft-side-nav-btn absolute -right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-12 rounded-full bg-slate-900/95 hover:bg-blue-600/90 text-slate-200 hover:text-white border border-slate-700/90 shadow-lg shadow-slate-950/80 flex items-center justify-center active:scale-90 transition';
+      nextBtn.innerHTML = `<i class="ph ph-caret-right text-base font-bold"></i>`;
+      nextBtn.onclick = () => {
+        if (typeof navigateExercise === 'function') navigateExercise(1);
+        else window.transitionExerciseStage(Math.min(items.length - 1, idx + 1), 'forward', false);
+      };
+      card.appendChild(nextBtn);
+    }
+  }
+
+  // ===================================================================
+  // 5. SEMANAS, SELECTOR DE DÍAS Y PLANIFICADOR
   // ===================================================================
   function updateWeekSelectorBars() {
     const wId = getSelectedWeek();
     const isCurrent = wId === getCurrentMondayYMD();
     const rangeText = `${formatWeekRangeEs(wId)}${isCurrent ? ' (Actual)' : ''}`;
-
     const rLbl = document.getElementById('routine-week-label');
     const rBtn = document.getElementById('routine-week-today-btn');
     const sLbl = document.getElementById('schedule-week-range');
     const sBtn = document.getElementById('schedule-week-today-btn');
-
     if (rLbl) rLbl.innerText = rangeText;
     if (rBtn) rBtn.classList.toggle('hidden', isCurrent);
     if (sLbl) sLbl.innerText = rangeText;
@@ -504,7 +616,6 @@
     }
   };
 
-  // FIX #1: getEffectiveActiveDaysMap y resolveWeekSchedule tolerantes a weekId string o customMap object
   const origGetEffectiveMap = window.getEffectiveActiveDaysMap;
   window.getEffectiveActiveDaysMap = function (pid, weekId) {
     const targetWeek = (typeof weekId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(weekId))
@@ -530,29 +641,24 @@
   const origResolveWeekSchedule = window.resolveWeekSchedule;
   if (typeof origResolveWeekSchedule === 'function') {
     window.resolveWeekSchedule = function (pid, arg2 = null) {
-      // Si alguien pasa weekId string ("2026-11-30"), resuelve el mapa real de esa semana
       if (typeof arg2 === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(arg2)) {
         const eff = window.getEffectiveActiveDaysMap(pid, arg2);
         const res = origResolveWeekSchedule.call(this, pid, eff.map);
         return { ...res, isCustomWeek: eff.isCustomWeek };
       }
-      // Si pasan null/undefined, usa la semana seleccionada
       if (arg2 === null || arg2 === undefined) {
         const eff = window.getEffectiveActiveDaysMap(pid, getSelectedWeek());
         const res = origResolveWeekSchedule.call(this, pid, eff.map);
         return { ...res, isCustomWeek: eff.isCustomWeek };
       }
-      // Si pasan un objeto draftScheduleDays, pasa directo como override
       return origResolveWeekSchedule.call(this, pid, arg2);
     };
   }
 
-  // FIX #3: saveScheduleChanges guarda bajo getSelectedWeek() (no getCurrentWeekId()) + sync Ariel
   window.saveScheduleChanges = function (scope) {
     if (!isAdmin()) return;
     const weekId = getSelectedWeek();
     const pid = getViewingPid();
-
     const applyToProfile = (targetPid, mapToSave) => {
       if (scope === 'week') {
         const weekly = readLS(pKey(targetPid, 'weeklySchedule'), {});
@@ -565,36 +671,27 @@
         writeLS(pKey(targetPid, 'weeklySchedule'), weekly);
       }
     };
-
     applyToProfile(pid, draftScheduleDays);
-
     const syncCb = document.getElementById('schedule-sync-ariel');
     const syncAriel = pid === 'alvaro' && Boolean(syncCb?.checked);
     if (syncAriel) {
       applyToProfile('ariel', draftScheduleDays);
     }
-
-    syncCloudAfterChange({
-      pushArielDates: pid === 'ariel' || syncAriel
-    });
-
+    syncCloudAfterChange({ affectsAriel: pid === 'ariel' || syncAriel });
     notify(
       scope === 'week'
-        ? (syncAriel ? `Semana ${formatWeekRangeEs(weekId)} actualizada para Álvaro y Ariel` : `Semana ${formatWeekRangeEs(weekId)} actualizada`)
-        : (syncAriel ? 'Plantilla permanente guardada para ambos' : 'Plantilla permanente guardada')
+        ? (syncAriel ? `Semana ${formatWeekRangeEs(weekId)} guardada. Pulsa "Enviar cambios a Ariel" cuando termines.` : `Semana ${formatWeekRangeEs(weekId)} actualizada`)
+        : (syncAriel ? 'Plantilla permanente guardada. Pulsa "Enviar cambios a Ariel" cuando termines.' : 'Plantilla permanente guardada')
     );
-
     if (typeof switchConsoleSection === 'function') switchConsoleSection('session');
   };
 
-  // FIX #7: selectDay limpia caché de inputs para cargar la fecha exacta y solo abre Readiness en "hoy"
   window.selectDay = function (dayIndex) {
     if (typeof cancelCardTransition === 'function') cancelCardTransition();
     activeDayIndex = dayIndex;
     currentExerciseIdx = 0;
     showCompletedScreen = false;
     if (typeof activeExerciseInputs !== 'undefined') activeExerciseInputs = {};
-
     if (typeof renderDaySelector === 'function') renderDaySelector();
     if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
 
@@ -602,32 +699,27 @@
     const todayStr = getTodayLocalStr();
     const { dayInfo } = getCurrentDayResolved();
     const items = dayInfo?.templateId ? window.getDayItemsByTemplate(getViewingPid(), dayInfo.templateId) : [];
-
     if (selectedDate === todayStr && items.length > 0 && typeof readinessLogs !== 'undefined' && !readinessLogs[todayStr]) {
       if (typeof openReadinessModal === 'function') openReadinessModal();
     }
   };
 
-  // FIX #7: isItemLoggedToday verifica la fecha seleccionada
   window.isItemLoggedToday = function (item) {
     if (!item) return false;
     const targetDate = getSelectedDateStr();
     if (item.isSuperset && item.subExercises) {
-      return item.subExercises.every(sub => Boolean(findTodayLogForSlot(sub.id, getActiveExerciseName(sub), targetDate)));
+      return item.subExercises.every(sub => Boolean(window.findTodayLogForSlot(sub.id, window.getActiveExerciseName(sub), targetDate)));
     }
-    return Boolean(findTodayLogForSlot(item.id, getActiveExerciseName(item), targetDate));
+    return Boolean(window.findTodayLogForSlot(item.id, window.getActiveExerciseName(item), targetDate));
   };
 
-  // Selector de días con fecha DD/MM real, indicador HOY real y punto de registro
   window.renderDaySelector = function () {
     const container = document.getElementById('days-container');
     if (!container || typeof resolveWeekSchedule !== 'function') return;
-
     const pid = getViewingPid();
     const weekId = getSelectedWeek();
     const todayStr = getTodayLocalStr();
     const { days } = window.resolveWeekSchedule(pid, weekId);
-
     updateWeekSelectorBars();
     container.innerHTML = '';
 
@@ -647,7 +739,6 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.onclick = () => window.selectDay(dIndex);
-
       const baseCls = isSelected
         ? 'bg-blue-600 text-white border-blue-400 shadow-lg shadow-blue-600/25 scale-[1.02]'
         : isToday
@@ -655,7 +746,6 @@
           : isRest
             ? 'bg-slate-900/50 text-slate-500 border-slate-800/70 hover:bg-slate-800/60'
             : 'bg-slate-900/90 text-slate-300 border-slate-800 hover:bg-slate-800';
-
       btn.className = `min-w-[50px] sm:min-w-[58px] py-1.5 px-2 rounded-2xl border flex flex-col items-center justify-center gap-0.5 transition active:scale-95 snap-center ${baseCls}`;
 
       const dotColor = hasLogsOnDate
@@ -692,17 +782,14 @@
     };
   }
 
-  // Banner sutil cuando estás viendo/editando una fecha distinta de hoy
   function renderSelectedDateBanner() {
     const container = document.getElementById('exercises-list');
     if (!container) return;
     const oldBanner = document.getElementById('ft-selected-date-banner');
     if (oldBanner) oldBanner.remove();
-
     const selectedDate = getSelectedDateStr();
     const todayStr = getTodayLocalStr();
     if (selectedDate === todayStr) return;
-
     const banner = document.createElement('div');
     banner.id = 'ft-selected-date-banner';
     banner.className = 'mb-3 px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/35 flex items-center justify-between gap-2 text-xs';
@@ -730,12 +817,13 @@
       if (window.FitCloud && typeof window.FitCloud.enhanceCard === 'function') {
         window.FitCloud.enhanceCard();
       }
+      renderSideNavArrows();
       return res;
     };
   }
 
   // ===================================================================
-  // 5. PLANTILLAS SEMANALES + AGREGAR / QUITAR EJERCICIO + RESTAURAR
+  // 6. PLANTILLAS SEMANALES + EXTRA + SEPARAR SUPERSERIES GARANTIZADO
   // ===================================================================
   const origGetDayItemsByTemplate = window.getDayItemsByTemplate;
   window.getDayItemsByTemplate = function (pid, templateId) {
@@ -744,13 +832,20 @@
     const wStore = pid === getViewingPid()
       ? ftWeeklyTemplateItems
       : readLS(pKey(pid, 'weeklyTemplateItems'), {});
+    let rawItems = [];
     if (wStore[weekId] && Array.isArray(wStore[weekId][templateId])) {
-      return JSON.parse(JSON.stringify(wStore[weekId][templateId]));
+      rawItems = JSON.parse(JSON.stringify(wStore[weekId][templateId]));
+    } else if (typeof origGetDayItemsByTemplate === 'function') {
+      rawItems = origGetDayItemsByTemplate(pid, templateId);
     }
-    if (typeof origGetDayItemsByTemplate === 'function') {
-      return origGetDayItemsByTemplate(pid, templateId);
-    }
-    return [];
+    rawItems.forEach(it => {
+      if (it.isSuperset && Array.isArray(it.subExercises)) {
+        it.subExercises.forEach(sub => { if (sub.name) sub.name = canonicalName(sub.name); });
+      } else if (it.name) {
+        it.name = canonicalName(it.name);
+      }
+    });
+    return rawItems;
   };
 
   function saveTemplateItemsForScope(pid, templateId, items, onlyThisWeek) {
@@ -782,7 +877,6 @@
     }
     const actionsEl = document.getElementById('routine-actions');
     if (!actionsEl || !dayInfo || !dayInfo.templateId) return;
-
     const weekId = getSelectedWeek();
     const hasWeeklyOverride = Boolean(ftWeeklyTemplateItems[weekId]?.[dayInfo.templateId]);
     if (hasWeeklyOverride && isAdmin() && !actionsEl.querySelector('button[onclick^="resetDayLayout("]')) {
@@ -794,7 +888,6 @@
       resetBtn.innerHTML = `<i class="ph ph-arrow-counter-clockwise text-sm"></i>`;
       actionsEl.appendChild(resetBtn);
     }
-
     if (!actionsEl.querySelector('[data-ft-add-ex="1"]')) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -813,8 +906,7 @@
       notify('No puedes agregar ejercicios en un día de descanso', true);
       return;
     }
-
-    ensureExtraExercisesInDB();
+    unifyExerciseCatalogAndRoutines();
     const muscleSel = document.getElementById('add-ex-muscle');
     if (muscleSel && typeof nippardExerciseDB !== 'undefined') {
       muscleSel.innerHTML = Object.keys(nippardExerciseDB)
@@ -822,13 +914,10 @@
         .join('');
     }
     window.populateAddExerciseOptions();
-
     const customInput = document.getElementById('add-ex-custom');
     if (customInput) customInput.value = '';
-
     const onlyWeek = document.getElementById('add-ex-only-week');
     if (onlyWeek) onlyWeek.checked = true;
-
     const syncWrap = document.getElementById('add-ex-sync-ariel-wrap');
     const syncCheck = document.getElementById('add-ex-sync-ariel');
     if (syncWrap && syncCheck) {
@@ -837,7 +926,6 @@
       syncWrap.classList.toggle('flex', showSync);
       syncCheck.checked = false;
     }
-
     const modal = document.getElementById('add-exercise-modal');
     if (modal) {
       modal.classList.remove('hidden');
@@ -868,24 +956,20 @@
     if (typeof getCurrentDayResolved !== 'function') return;
     const { dayInfo } = getCurrentDayResolved();
     if (!dayInfo || !dayInfo.templateId) return;
-
     const muscle = document.getElementById('add-ex-muscle')?.value || 'Bíceps';
     const customName = (document.getElementById('add-ex-custom')?.value || '').trim();
-    const exerciseName = customName || document.getElementById('add-ex-select')?.value || '';
+    const exerciseName = canonicalName(customName || document.getElementById('add-ex-select')?.value || '');
     if (!exerciseName) return;
-
     const onlyThisWeek = Boolean(document.getElementById('add-ex-only-week')?.checked);
     const pid = getViewingPid();
     const syncAriel = isAdmin() && pid === 'alvaro' &&
       Boolean(document.getElementById('add-ex-sync-ariel')?.checked);
-
     const newSlot = {
       id: `extra-${Date.now()}`,
       muscle,
       name: exerciseName,
       isExtra: true
     };
-
     const items = window.getDayItemsByTemplate(pid, dayInfo.templateId);
     items.push(newSlot);
     saveTemplateItemsForScope(pid, dayInfo.templateId, items, onlyThisWeek);
@@ -899,15 +983,11 @@
       }
     }
 
-    syncCloudAfterChange({
-      pushArielStructureReason: (pid === 'ariel' || syncAriel) ? `Ejercicio agregado: ${exerciseName}` : null
-    });
-
+    syncCloudAfterChange({ affectsAriel: pid === 'ariel' || syncAriel });
     window.closeAddExerciseModal();
     if (typeof currentExerciseIdx !== 'undefined') currentExerciseIdx = items.length - 1;
     if (typeof showCompletedScreen !== 'undefined') showCompletedScreen = false;
     if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
-
     notify(`Agregado: ${exerciseName}${onlyThisWeek ? ' (solo esta semana)' : ''}`);
   };
 
@@ -915,17 +995,12 @@
     if (typeof getCurrentDayResolved !== 'function') return;
     const { dayInfo } = getCurrentDayResolved();
     if (!dayInfo || !dayInfo.templateId) return;
-
     const pid = getViewingPid();
     const weekId = getSelectedWeek();
     const isWeekly = Boolean(ftWeeklyTemplateItems[weekId]?.[dayInfo.templateId]);
     const items = window.getDayItemsByTemplate(pid, dayInfo.templateId).filter(it => it.id !== slotId);
-
     saveTemplateItemsForScope(pid, dayInfo.templateId, items, isWeekly);
-    syncCloudAfterChange({
-      pushArielStructureReason: isAdmin() && pid === 'ariel' ? 'Ejercicio extra eliminado' : null
-    });
-
+    syncCloudAfterChange({ affectsAriel: isAdmin() && pid === 'ariel' });
     if (typeof currentExerciseIdx !== 'undefined') {
       currentExerciseIdx = Math.max(0, Math.min(currentExerciseIdx, items.length - 1));
     }
@@ -933,7 +1008,6 @@
     notify('Ejercicio extra eliminado');
   };
 
-  // FIX #8: resetDayLayout limpia tanto weeklyTemplateItems como customTemplateItems
   const origResetDayLayout = window.resetDayLayout;
   window.resetDayLayout = function (templateId) {
     if (!isAdmin()) return;
@@ -947,72 +1021,54 @@
     if (typeof origResetDayLayout === 'function') {
       origResetDayLayout.apply(this, arguments);
     }
-    syncCloudAfterChange({
-      pushArielStructureReason: pid === 'ariel' ? 'Ejercicios originales restaurados' : null
-    });
+    syncCloudAfterChange({ affectsAriel: pid === 'ariel' });
   };
 
-  // Envolver ungroupSuperset para soportar superseries semanales + sync nube
-  const origUngroupSuperset = window.ungroupSuperset;
-  if (typeof origUngroupSuperset === 'function') {
-    window.ungroupSuperset = function (ssId) {
-      if (!isAdmin()) return;
-      const pid = getViewingPid();
-      const { dayInfo } = getCurrentDayResolved();
-      const tplId = dayInfo?.templateId;
-      const weekId = getSelectedWeek();
-      const isWeekly = Boolean(tplId && ftWeeklyTemplateItems[weekId]?.[tplId]);
+  window.ungroupSuperset = function (ssId) {
+    if (!isAdmin()) return;
+    const pid = getViewingPid();
+    const { dayInfo } = getCurrentDayResolved();
+    const tplId = dayInfo?.templateId;
+    if (!tplId) return;
 
-      if (isWeekly) {
-        const items = window.getDayItemsByTemplate(pid, tplId);
-        const idx = items.findIndex(i => i.id === ssId && i.isSuperset);
-        if (idx === -1) return;
-        const subs = items[idx].subExercises.map(s => {
-          const copy = { ...s };
-          delete copy.label;
-          return copy;
-        });
-        items.splice(idx, 1, ...subs);
-        saveTemplateItemsForScope(pid, tplId, items, true);
-        syncCloudAfterChange({
-          pushArielStructureReason: pid === 'ariel' ? 'Super Serie semanal separada' : null
-        });
-        if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
-        notify('Super Serie semanal separada');
-        return;
-      }
+    const weekId = getSelectedWeek();
+    const isWeekly = Boolean(ftWeeklyTemplateItems[weekId]?.[tplId]);
+    const items = window.getDayItemsByTemplate(pid, tplId);
+    const idx = items.findIndex(i => i.id === ssId && i.isSuperset);
+    if (idx === -1) return;
 
-      const res = origUngroupSuperset.apply(this, arguments);
-      syncCloudAfterChange({
-        pushArielStructureReason: pid === 'ariel' ? 'Super Serie separada' : null
-      });
-      return res;
-    };
-  }
+    const subs = (items[idx].subExercises || []).map(s => {
+      const copy = { ...s };
+      delete copy.label;
+      return copy;
+    });
+    items.splice(idx, 1, ...subs);
+    saveTemplateItemsForScope(pid, tplId, items, isWeekly);
 
-  // Envolver confirmCombineExercises para respetar "Aplicar solo esta semana" + sync Ariel
+    syncCloudAfterChange({ affectsAriel: pid === 'ariel' });
+    if (typeof currentExerciseIdx !== 'undefined') {
+      currentExerciseIdx = Math.min(idx, items.length - 1);
+    }
+    if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
+    notify(isWeekly ? 'Super Serie semanal separada' : 'Super Serie separada en ejercicios individuales');
+  };
+
   const origConfirmCombine = window.confirmCombineExercises;
   if (typeof origConfirmCombine === 'function') {
     window.confirmCombineExercises = function () {
       const onlyWeek = Boolean(document.getElementById('combine-only-week')?.checked);
       const pid = getViewingPid();
       const syncAriel = isAdmin() && pid === 'alvaro' && Boolean(document.getElementById('combine-sync-ariel')?.checked);
-
       if (!onlyWeek) {
         const res = origConfirmCombine.apply(this, arguments);
-        syncCloudAfterChange({
-          pushArielStructureReason: (pid === 'ariel' || syncAriel) ? 'Nueva Super Serie' : null
-        });
+        syncCloudAfterChange({ affectsAriel: pid === 'ariel' || syncAriel });
         return res;
       }
-
       const { dayInfo } = getCurrentDayResolved();
       const tplId = dayInfo?.templateId;
       const prevPermOwn = tplId ? JSON.parse(JSON.stringify(readLS(pKey(pid, 'templateItems'), {}))) : null;
       const prevPermAriel = syncAriel ? JSON.parse(JSON.stringify(readLS(pKey('ariel', 'templateItems'), {}))) : null;
-
       const res = origConfirmCombine.apply(this, arguments);
-
       if (tplId) {
         const afterOwn = readLS(pKey(pid, 'templateItems'), {});
         if (afterOwn[tplId]) {
@@ -1024,7 +1080,6 @@
           }
         }
       }
-
       if (syncAriel && prevPermAriel) {
         const afterAriel = readLS(pKey('ariel', 'templateItems'), {});
         Object.keys(afterAriel).forEach(aTplId => {
@@ -1034,11 +1089,7 @@
         });
         writeLS(pKey('ariel', 'templateItems'), prevPermAriel);
       }
-
-      syncCloudAfterChange({
-        pushArielStructureReason: (pid === 'ariel' || syncAriel) ? 'Nueva Super Serie (solo esta semana)' : null
-      });
-
+      syncCloudAfterChange({ affectsAriel: pid === 'ariel' || syncAriel });
       if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
       notify('Super serie aplicada solo esta semana');
       return res;
@@ -1046,7 +1097,7 @@
   }
 
   // ===================================================================
-  // 6. SERIES UNILATERALES (Der./Izq.) + MYO-REPS INMEDIATO + GUARDADO
+  // 7. SERIES UNILATERALES (Der./Izq.) + MYO-REPS + GUARDADO
   // ===================================================================
   function normalizeSetObj(rawSet, uniDefault) {
     const isUni = typeof rawSet.unilateral === 'boolean' ? rawSet.unilateral : uniDefault;
@@ -1066,12 +1117,11 @@
     };
   }
 
-  // FIX #7: ensureSlotInputs hidrata desde getSelectedDateStr() en vez de getTodayStr()
   window.ensureSlotInputs = function (slotId, exerciseName) {
     const targetDate = getSelectedDateStr();
-    const key = `${slotId}::${exerciseName}`;
-    const uni = isUnilateralExercise(exerciseName);
-
+    const canonEx = canonicalName(exerciseName);
+    const key = `${slotId}::${canonEx}`;
+    const uni = isUnilateralExercise(canonEx);
     if (typeof activeExerciseInputs !== 'undefined' && activeExerciseInputs[key]) {
       activeExerciseInputs[key].forEach(s => {
         s.technique = normalizeTechId(s.technique);
@@ -1084,12 +1134,10 @@
       return activeExerciseInputs[key];
     }
 
-    const logSelected = typeof findTodayLogForSlot === 'function'
-      ? findTodayLogForSlot(slotId, exerciseName, targetDate)
-      : null;
+    const logSelected = window.findTodayLogForSlot(slotId, canonEx, targetDate);
     const logs = typeof trainingLogs !== 'undefined' ? trainingLogs : [];
-    const lastLog = [...logs].reverse().find(l => l.exercise === exerciseName && l.date < targetDate) ||
-      [...logs].reverse().find(l => l.exercise === exerciseName);
+    const lastLog = [...logs].reverse().find(l => sameExercise(l.exercise, canonEx) && l.date < targetDate) ||
+      [...logs].reverse().find(l => sameExercise(l.exercise, canonEx));
 
     let result;
     if (logSelected && Array.isArray(logSelected.sets) && logSelected.sets.length > 0) {
@@ -1117,9 +1165,8 @@
       ];
     }
 
-    // Respetar número de series definido por Coach
     const coachCounts = readLS(pKey(getViewingPid(), 'coachSetCounts'), {});
-    const targetSets = parseInt(coachCounts[exerciseName], 10);
+    const targetSets = parseInt(coachCounts[canonEx] || coachCounts[exerciseName], 10);
     if (targetSets > 0) {
       while (result.length < targetSets) {
         const last = result[result.length - 1] || { weight: '', rir: '1' };
@@ -1148,7 +1195,6 @@
     if (typeof activeExerciseInputs === 'undefined' || !activeExerciseInputs[key]?.[sIdx]) return;
     const s = activeExerciseInputs[key][sIdx];
     s[field] = value;
-
     if (field === 'repsR' || field === 'repsL') {
       const rR = parseInt(s.repsR, 10) || 0;
       const rL = parseInt(s.repsL, 10) || 0;
@@ -1180,12 +1226,11 @@
     if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
   };
 
-  // FIX #4: addSet y removeSet replican siempre a Ariel vía FitCloud
   window.addSet = function (key) {
     if (typeof activeExerciseInputs === 'undefined' || !Array.isArray(activeExerciseInputs[key])) return;
     const sets = activeExerciseInputs[key];
     const last = sets[sets.length - 1] || {};
-    const exName = (key || '').split('::')[1] || '';
+    const exName = canonicalName((key || '').split('::')[1] || '');
     const uni = isUnilateralExercise(exName);
     sets.push({
       weight: last.weight ?? '',
@@ -1201,15 +1246,14 @@
       techNote: '',
       done: false
     });
-    if (window.FitCloud && typeof window.FitCloud.notifyArielSetCount === 'function') {
-      window.FitCloud.notifyArielSetCount(exName, sets.length);
+    if (window.FitCloud && typeof window.FitCloud.recordArielSetCount === 'function') {
+      window.FitCloud.recordArielSetCount(exName, sets.length);
     }
     if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
   };
 
-  // Renderizado de cuerpo de tarjeta (Unilateral + Myo-Reps + IDs alineados)
   window.buildExerciseBodyHTML = function (slot, isInsideSuperset = false) {
-    const exName = typeof getActiveExerciseName === 'function' ? getActiveExerciseName(slot) : slot.name;
+    const exName = canonicalName(typeof getActiveExerciseName === 'function' ? getActiveExerciseName(slot) : slot.name);
     const key = `${slot.id}::${exName}`;
     const sets = window.ensureSlotInputs(slot.id, exName);
     const bwOnly = typeof isBodyweightOnlyExercise === 'function' ? isBodyweightOnlyExercise(exName) : false;
@@ -1218,7 +1262,6 @@
     const restProf = typeof getRestProfile === 'function'
       ? getRestProfile(exName, isInsideSuperset)
       : { seconds: 120, label: '2m', desc: 'Descanso' };
-
     const isGuideOpen = typeof openGuides !== 'undefined' && Boolean(openGuides[slot.id]);
     const isSwapOpen = typeof openSwappers !== 'undefined' && Boolean(openSwappers[slot.id]);
     const isSwapped = typeof exerciseSwaps !== 'undefined' && Boolean(exerciseSwaps[slot.id]);
@@ -1239,7 +1282,7 @@
           ${isSwapped ? `<button type="button" onclick="resetExerciseSwap('${escAttr(slot.id)}')" class="text-[11px] text-slate-400 hover:text-white underline">Restaurar</button>` : ''}
         </div>
         <select onchange="changeSlotExercise('${escAttr(slot.id)}', this.value)" class="w-full text-xs font-semibold rounded-xl px-3 py-2.5 bg-slate-950 text-white border border-slate-700 outline-none">
-          ${muscleOptions.map(opt => `<option value="${escAttr(opt.name)}" ${opt.name === exName ? 'selected' : ''}>[${opt.tier || 'A'}-Tier] ${escHtml(opt.name)}</option>`).join('')}
+          ${muscleOptions.map(opt => `<option value="${escAttr(opt.name)}" ${sameExercise(opt.name, exName) ? 'selected' : ''}>[${opt.tier || 'A'}-Tier] ${escHtml(opt.name)}</option>`).join('')}
         </select>
       </div>
     ` : '';
@@ -1324,14 +1367,12 @@
       const techMeta = FT_TECHS[techId] || FT_TECHS.normal;
       const isMyo = techId === 'myo';
       const isTechOpen = Boolean(ftOpenTechRows[rowKey]);
-
       const rirOptions = `
         <option value="3" ${String(set.rir) === '3' ? 'selected' : ''}>RIR 3</option>
         <option value="2" ${String(set.rir) === '2' ? 'selected' : ''}>RIR 2</option>
         <option value="1" ${String(set.rir) === '1' ? 'selected' : ''}>RIR 1</option>
         <option value="0" ${String(set.rir) === '0' ? 'selected' : ''}>RIR 0</option>
       `;
-
       const okBtnHTML = `
         <button type="button" onclick="toggleSetComplete('${escAttr(key)}', ${sIdx}, ${restProf.seconds})"
           class="w-[34px] h-[34px] rounded-lg border flex items-center justify-center transition active:scale-95 ${
@@ -1344,7 +1385,6 @@
       `;
 
       let mainRowHTML = '';
-
       if (bwOnly) {
         mainRowHTML = `
           <div class="grid grid-cols-[20px_1fr_36px] gap-1.5 items-center">
@@ -1503,12 +1543,14 @@
     `;
   };
 
-  // Botón "Quitar" en ejercicios extra
+  // Garantiza botón "Quitar" en ejercicios extra Y botón "Separar" en TODAS las superseries para el Coach
   const origBuildCard = window.buildExerciseCardElement;
   if (typeof origBuildCard === 'function') {
     window.buildExerciseCardElement = function (item) {
       const el = origBuildCard.apply(this, arguments);
-      if (item && item.isExtra && el) {
+      if (!el || !item) return el;
+
+      if (item.isExtra) {
         const actionGroup = el.querySelector('button[onclick^="toggleSwapper("]')?.parentElement;
         if (actionGroup && !actionGroup.querySelector('[data-ft-remove-extra="1"]')) {
           const delBtn = document.createElement('button');
@@ -1521,24 +1563,41 @@
           actionGroup.appendChild(delBtn);
         }
       }
+
+      if (item.isSuperset && isAdmin()) {
+        const existingUngroup = el.querySelector('button[onclick^="ungroupSuperset("]');
+        if (!existingUngroup) {
+          const headerBar = el.firstElementChild;
+          if (headerBar) {
+            const sepBtn = document.createElement('button');
+            sepBtn.type = 'button';
+            sepBtn.title = 'Separar en ejercicios individuales';
+            sepBtn.setAttribute('onclick', `ungroupSuperset('${escAttr(item.id)}')`);
+            sepBtn.className = 'px-2.5 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-purple-200 text-[11px] font-bold border border-purple-400/40 flex items-center gap-1 shrink-0 active:scale-95 transition';
+            sepBtn.innerHTML = `<i class="ph ph-link-break text-purple-300"></i> Separar`;
+            headerBar.classList.add('flex', 'items-center', 'justify-between', 'gap-2');
+            headerBar.appendChild(sepBtn);
+          }
+        }
+      }
+
       return el;
     };
   }
 
-  // FIX #2 & #7: persistExerciseLog guarda en getSelectedDateStr() con repsR/repsL/myoReps e IDs alineados
   window.persistExerciseLog = function (slotId, exName) {
-    const key = `${slotId}::${exName}`;
-    const setsData = (typeof activeExerciseInputs !== 'undefined' && activeExerciseInputs[key]) || [];
-    const bwOnly = typeof isBodyweightOnlyExercise === 'function' ? isBodyweightOnlyExercise(exName) : false;
-    const isDist = typeof isDistanceExercise === 'function' ? isDistanceExercise(exName) : false;
-    const uniMode = !bwOnly && !isDist && isUnilateralExercise(exName);
+    const canonEx = canonicalName(exName);
+    const key = `${slotId}::${canonEx}`;
+    const setsData = (typeof activeExerciseInputs !== 'undefined' && (activeExerciseInputs[key] || activeExerciseInputs[`${slotId}::${exName}`])) || [];
+    const bwOnly = typeof isBodyweightOnlyExercise === 'function' ? isBodyweightOnlyExercise(canonEx) : false;
+    const isDist = typeof isDistanceExercise === 'function' ? isDistanceExercise(canonEx) : false;
+    const uniMode = !bwOnly && !isDist && isUnilateralExercise(canonEx);
 
     const validSets = [];
     setsData.forEach(s => {
       const w = bwOnly ? 0 : parseFloat(s.weight);
       const wOk = bwOnly || (!isNaN(w) && w >= 0);
       const techId = normalizeTechId(s.technique);
-
       if (uniMode) {
         const rR = parseInt(s.repsR, 10) || 0;
         const rL = parseInt(s.repsL, 10) || 0;
@@ -1589,42 +1648,39 @@
     });
 
     if (validSets.length === 0) return false;
-
     const targetDate = getSelectedDateStr();
     trainingLogs = trainingLogs.filter(
-      l => !(l.date === targetDate && l.exercise === exName && (!l.slotId || l.slotId === slotId))
+      l => !(l.date === targetDate && sameExercise(l.exercise, canonEx) && (!l.slotId || l.slotId === slotId))
     );
-    trainingLogs.push({ date: targetDate, slotId, exercise: exName, sets: validSets });
+    trainingLogs.push({ date: targetDate, slotId, exercise: canonEx, sets: validSets });
     trainingLogs.sort((a, b) => a.date.localeCompare(b.date));
-
     if (typeof safeWrite === 'function') safeWrite(pKey(getViewingPid(), 'logs'), trainingLogs);
     else writeLS(pKey(getViewingPid(), 'logs'), trainingLogs);
-
     return true;
   };
 
   // ===================================================================
-  // 7. ANALÍTICAS UNIFICADAS (EJERCICIO + MÚSCULO + POR ZONA + ANTEBRAZO)
+  // 8. ANALÍTICAS UNIFICADAS (RESPETANDO ALIAS HISTÓRICOS DE ARIEL)
   // ===================================================================
   const origGetMuscle = window.getMuscleForExercise;
   if (typeof origGetMuscle === 'function') {
     window.getMuscleForExercise = function (exerciseName) {
-      const t = norm(exerciseName);
+      const canon = canonicalName(exerciseName);
+      const t = norm(canon);
       if (t.includes('antebrazo') || t.includes('muneca') || t.includes('curl inverso')) {
         return 'Antebrazo';
       }
-      return origGetMuscle.apply(this, arguments);
+      return origGetMuscle.call(this, canon);
     };
   }
 
-  // FIX #6: computeExerciseStats usa calcSetVolume() y respeta técnicas normalizadas
   window.computeExerciseStats = function (exerciseName) {
+    const canon = canonicalName(exerciseName);
     const logs = (typeof trainingLogs !== 'undefined' ? trainingLogs : [])
-      .filter(l => l.exercise === exerciseName)
+      .filter(l => sameExercise(l.exercise, canon))
       .sort((a, b) => a.date.localeCompare(b.date));
-    const bwOnly = typeof isBodyweightOnlyExercise === 'function' ? isBodyweightOnlyExercise(exerciseName) : false;
+    const bwOnly = typeof isBodyweightOnlyExercise === 'function' ? isBodyweightOnlyExercise(canon) : false;
     let bestVol = 0, best1RM = 0;
-
     const points = logs.map(l => {
       let vol = 0, max1RM = 0;
       (l.sets || []).forEach(s => {
@@ -1633,7 +1689,6 @@
           ? (Math.min(parseInt(s.repsR, 10) || 0, parseInt(s.repsL, 10) || 0) || Math.max(parseInt(s.repsR, 10) || 0, parseInt(s.repsL, 10) || 0))
           : (parseInt(s.reps, 10) || 0);
         vol += bwOnly ? r : calcSetVolume(s);
-
         const techId = normalizeTechId(s.technique);
         const exclude = Boolean(FT_TECHS[techId]?.exclude1RM);
         if (!bwOnly && !exclude && w > 0 && r > 0) {
@@ -1641,13 +1696,11 @@
           if (est > max1RM) max1RM = est;
         }
       });
-
       const rVol = Math.round(vol);
       if (rVol > bestVol) bestVol = rVol;
       if (max1RM > best1RM) best1RM = max1RM;
       return { date: l.date, volume: rVol, est1RM: max1RM, sets: l.sets || [] };
     });
-
     return { logs, points, bwOnly, bestVol, best1RM };
   };
 
@@ -1660,7 +1713,6 @@
       const boxEx = document.getElementById('analytics-exercise-selector-box');
       const boxMus = document.getElementById('analytics-muscle-selector-box');
       const boxZone = document.getElementById('analytics-zone-selector-box');
-
       if (mode !== 'zone') {
         if (boxZone) { boxZone.classList.add('hidden'); boxZone.classList.remove('flex'); }
         if (btnZone) {
@@ -1668,19 +1720,15 @@
         }
         return origSetAnalyticsMode.apply(this, arguments);
       }
-
       if (typeof analyticsMode !== 'undefined') analyticsMode = 'zone';
       const inactiveCls = 'py-2.5 px-2 rounded-xl text-[11px] sm:text-sm font-bold transition flex items-center justify-center gap-1 text-slate-400 hover:text-white';
       const activeCls = 'py-2.5 px-2 rounded-xl text-[11px] sm:text-sm font-bold transition flex items-center justify-center gap-1 bg-blue-600 text-white shadow';
-
       if (btnEx) btnEx.className = inactiveCls;
       if (btnMus) btnMus.className = inactiveCls;
       if (btnZone) btnZone.className = activeCls;
-
       if (boxEx) { boxEx.classList.add('hidden'); boxEx.classList.remove('flex'); }
       if (boxMus) { boxMus.classList.add('hidden'); boxMus.classList.remove('flex'); }
       if (boxZone) { boxZone.classList.remove('hidden'); boxZone.classList.add('flex'); }
-
       window.updateAnalyticsTab();
     };
   }
@@ -1688,15 +1736,13 @@
   function renderZoneAnalytics(zoneName, container) {
     const muscles = BODY_ZONES[zoneName] || [];
     const logs = (typeof trainingLogs !== 'undefined' ? trainingLogs : []).filter(l => {
-      const m = window.getMuscleForExercise(l.exercise);
+      const m = window.getMuscleForExercise(canonicalName(l.exercise));
       return muscles.includes(m);
     });
-
     if (ftZoneChartInstance) {
       ftZoneChartInstance.destroy();
       ftZoneChartInstance = null;
     }
-
     if (logs.length === 0) {
       container.innerHTML = `
         <div class="text-center p-10 bg-[#0d1424] rounded-2xl border border-slate-800 border-dashed">
@@ -1706,18 +1752,15 @@
       `;
       return;
     }
-
     const byDate = {};
     const byMuscleSets = {};
     muscles.forEach(m => { byMuscleSets[m] = 0; });
-
     logs.forEach(l => {
-      const m = window.getMuscleForExercise(l.exercise);
+      const m = window.getMuscleForExercise(canonicalName(l.exercise));
       const vol = (l.sets || []).reduce((acc, s) => acc + calcSetVolume(s), 0);
       byDate[l.date] = (byDate[l.date] || 0) + vol;
       byMuscleSets[m] = (byMuscleSets[m] || 0) + (l.sets ? l.sets.length : 0);
     });
-
     const dates = Object.keys(byDate).sort((a, b) => a.localeCompare(b));
     const totalVol = Math.round(Object.values(byDate).reduce((a, b) => a + b, 0));
     const totalSets = Object.values(byMuscleSets).reduce((a, b) => a + b, 0);
@@ -1734,12 +1777,10 @@
             <p class="text-xl font-black text-cyan-400 mt-1">${totalSets} series</p>
           </div>
         </div>
-
         <div class="bg-[#0a101f] border border-slate-800 rounded-2xl p-3.5">
           <p class="text-xs font-bold text-slate-300 mb-2">Evolución de Volumen · ${escHtml(zoneName)}</p>
           <div class="relative h-[200px] w-full"><canvas id="ft-zone-chart"></canvas></div>
         </div>
-
         <div class="bg-[#131c2e] border border-slate-800 rounded-2xl p-4 space-y-2.5">
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-purple-300">Desglose por Músculo</h4>
           ${muscles.map(m => {
@@ -1811,7 +1852,7 @@
   }
 
   // ===================================================================
-  // 8. EXPORTACIÓN E IMPORTACIÓN JSON COMPLETA (v2.2.1)
+  // 9. EXPORTACIÓN E IMPORTACIÓN JSON COMPLETA (v2.2.2)
   // ===================================================================
   window.exportData = function () {
     const pid = getViewingPid();
@@ -1875,78 +1916,6 @@
   }
 
   // ===================================================================
-  // 9. NAVEGACIÓN POR DESLIZAMIENTO (SWIPE IZQUIERDA / DERECHA)
-  // ===================================================================
-  function setupExerciseSwipeGestures() {
-    const stage = document.getElementById('exercises-list');
-    if (!stage || stage.dataset.ftSwipeReady === '1') return;
-    stage.dataset.ftSwipeReady = '1';
-
-    let startX = 0;
-    let startY = 0;
-    let startTime = 0;
-    let tracking = false;
-
-    const isInteractiveField = (target) => {
-      if (!target || !target.closest) return false;
-      return Boolean(target.closest('input, textarea, select, option'));
-    };
-
-    const isAnyModalOpen = () => {
-      const modals = document.querySelectorAll('[id$="-modal"]');
-      for (const m of modals) {
-        if (!m.classList.contains('hidden')) return true;
-      }
-      return false;
-    };
-
-    stage.addEventListener('touchstart', (e) => {
-      if (!e.touches || e.touches.length !== 1) { tracking = false; return; }
-      if (isInteractiveField(e.target) || isAnyModalOpen()) { tracking = false; return; }
-      startX = e.touches[0].clientX;
-      startY = e.touches[0].clientY;
-      startTime = Date.now();
-      tracking = true;
-    }, { passive: true });
-
-    stage.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
-
-    stage.addEventListener('touchend', (e) => {
-      if (!tracking || !e.changedTouches || e.changedTouches.length === 0) return;
-      tracking = false;
-
-      if (typeof isTransitioningCard !== 'undefined' && isTransitioningCard) return;
-      if (typeof navigateExercise !== 'function') return;
-
-      const endX = e.changedTouches[0].clientX;
-      const endY = e.changedTouches[0].clientY;
-      const dx = endX - startX;
-      const dy = endY - startY;
-      const elapsed = Date.now() - startTime;
-
-      if (elapsed > 700 || Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.45) return;
-
-      const { dayInfo } = typeof getCurrentDayResolved === 'function' ? getCurrentDayResolved() : {};
-      if (!dayInfo || !dayInfo.templateId) return;
-      const items = window.getDayItemsByTemplate(getViewingPid(), dayInfo.templateId);
-      if (!items || items.length <= 1) return;
-
-      if (dx < 0) {
-        if (typeof showCompletedScreen !== 'undefined' && showCompletedScreen) return;
-        if (typeof currentExerciseIdx !== 'undefined' && currentExerciseIdx < items.length - 1) {
-          navigateExercise(1);
-        }
-      } else {
-        if (typeof showCompletedScreen !== 'undefined' && showCompletedScreen) {
-          navigateExercise(-1);
-        } else if (typeof currentExerciseIdx !== 'undefined' && currentExerciseIdx > 0) {
-          navigateExercise(-1);
-        }
-      }
-    }, { passive: true });
-  }
-
-  // ===================================================================
   // 10. HOOKS DE PERFIL Y ARRANQUE SEGURO
   // ===================================================================
   const origLoadProfileData = window.loadProfileData;
@@ -1961,23 +1930,22 @@
   if (typeof origEnterApp === 'function') {
     window.enterApp = function () {
       ftSelectedWeekId = getCurrentMondayYMD();
+      unifyExerciseCatalogAndRoutines();
       const res = origEnterApp.apply(this, arguments);
       injectUIElements();
-      setupExerciseSwipeGestures();
       updateWeekSelectorBars();
       if (typeof renderDaySelector === 'function') renderDaySelector();
+      renderSideNavArrows();
       return res;
     };
   }
 
   function bootUpgrade() {
-    ensureExtraExercisesInDB();
+    unifyExerciseCatalogAndRoutines();
     ftSelectedWeekId = getCurrentMondayYMD();
     loadUpgradeProfileState(getViewingPid());
     injectUIElements();
-    setupExerciseSwipeGestures();
     updateWeekSelectorBars();
-
     if (typeof renderDaySelector === 'function' && document.getElementById('days-container')) {
       renderDaySelector();
     }
