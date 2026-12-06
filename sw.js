@@ -1,10 +1,10 @@
 /* ===================================================================
-   FitTracker v2.3.0 - Service Worker (Network-First + Auto-Update)
-   Incluye bloque2-alvaro-config.js en caché para actualización limpia
-   en ambos dispositivos (Álvaro y Ariel).
+   FitTracker v2.3.1 - Service Worker (Network-First + No-Cache)
+   Incluye bloque2-alvaro-config.js y fuerza descarga fresca desde
+   GitHub Pages evitando caché HTTP pegada.
 =================================================================== */
 
-const CACHE_NAME = 'fittracker-v2.3.0';
+const CACHE_NAME = 'fittracker-v2.3.1';
 
 const CORE_ASSETS = [
   './',
@@ -48,10 +48,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Estrategia Network-First: siempre busca la versión más nueva en GitHub Pages
-  // y cae a caché si el gimnasio tiene mala señal.
+  // Network-First con cache: 'no-cache' para saltar caché HTTP de GitHub Pages
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((networkRes) => {
         if (networkRes && networkRes.status === 200) {
           const copy = networkRes.clone();
@@ -59,6 +58,16 @@ self.addEventListener('fetch', (event) => {
         }
         return networkRes;
       })
-      .catch(() => caches.match(req))
+      .catch(() => {
+        return caches.match(req).then((cachedRes) => {
+          if (cachedRes) return cachedRes;
+          if (req.mode === 'navigate') {
+            return caches.match('./index.html').then((indexRes) => {
+              return indexRes || new Response('Sin conexión', { status: 503, statusText: 'Offline' });
+            });
+          }
+          return new Response('', { status: 503, statusText: 'Offline' });
+        });
+      })
   );
 });
