@@ -1,15 +1,18 @@
 /* =====================================================================
-   FITTRACKER COPILOT — v2.5.0
+   FITTRACKER COPILOT — v2.5.3
    1. Ficha de Perfil y Objetivos (Modo Copiloto / Variables / Nutrición)
    2. Motor de Progresión (Readiness, Doble Progresión, Salto Opcional)
    3. Regulador de Series Semanales (+1 / -1 serie con botón Aplicar)
    4. Detector de Deload y Estancamiento (estrictamente desde la 4ª sesión)
       con rotación segura filtrada por cuidados articulares (Guía Nippard)
+   5. Fixes: sameExerciseName, −1 serie funcional, modo Solo lectura,
+      sync de Deload/TDEE y arranque síncrono sin carreras de tiempo
 ===================================================================== */
 (function () {
   'use strict';
 
-  const COPILOT_VERSION = 'v2.5.2';
+  const COPILOT_VERSION = window.FITTRACKER_VERSION || 'v2.5.3';
+  window.FITTRACKER_VERSION = COPILOT_VERSION;
 
   const ALL_MUSCLES = [
     'Pectoral', 'Espalda', 'Hombros', 'Bíceps', 'Tríceps',
@@ -23,7 +26,6 @@
     { id: 'munecas', label: 'Muñecas' }
   ];
 
-  // Palabras clave a evitar al proponer reemplazos según cuidado articular
   const JOINT_AVOID_KEYWORDS = {
     lumbar: ['peso muerto convencional', 'barra baja', 'remo con barra', 'buenos dias', 'good morning', 'sentadilla trasera'],
     hombros: ['trasnuca', 'press militar barra', 'fondos profundos', 'remo al menton', 'upright row'],
@@ -126,6 +128,15 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
+  function getSelectedDate() {
+    if (typeof window.getSelectedDateStr === 'function') return window.getSelectedDateStr();
+    return getToday();
+  }
+
+  function isTodaySelected() {
+    return getSelectedDate() === getToday();
+  }
+
   function getWeekId() {
     if (typeof window.getSelectedWeekId === 'function') return window.getSelectedWeekId();
     if (typeof window.getCurrentWeekId === 'function') return window.getCurrentWeekId();
@@ -147,6 +158,7 @@
   }
 
   function isSameExercise(a, b) {
+    if (typeof window.sameExerciseName === 'function') return window.sameExerciseName(a, b);
     if (typeof window.sameExercise === 'function') return window.sameExercise(a, b);
     return normText(a) === normText(b);
   }
@@ -189,6 +201,20 @@
     if (!w || w <= 0 || !r || r <= 0) return 0;
     if (r === 1) return w;
     return w * (1 + r / 30);
+  }
+
+  function getAvgReadiness(spanDays = 7) {
+    const today = getToday();
+    const rMap = getReadinessMap();
+    const scores = Object.entries(rMap)
+      .filter(([dateStr]) => {
+        const diff = daysBetween(dateStr, today);
+        return diff >= 0 && diff < spanDays;
+      })
+      .map(([, v]) => Number(v?.score))
+      .filter(Number.isFinite);
+    if (!scores.length) return null;
+    return scores.reduce((a, b) => a + b, 0) / scores.length;
   }
 
   // ---------------- PERFIL DE ATLETA (FICHA DE OBJETIVOS) ----------------
@@ -237,7 +263,6 @@
       'press inclinado', 'press de pecho', 'press de hombros', 'fondos', 'step-up'
     ];
     if (secondaryKeys.some(k => t.includes(k))) return 'secondary';
-
     return 'isolation';
   }
 
@@ -280,23 +305,7 @@
       min = parsed.min;
       max = parsed.max;
     }
-
     return { kind, min, max, targetRir, stepKg };
-  }
-
-  // ---------------- MÉTRICAS DE READINESS, VOLUMEN Y ESTANCAMIENTO ----------------
-  function getAvgReadiness(days = 7) {
-    const rMap = getReadinessMap();
-    const today = getToday();
-    const scores = [];
-    Object.entries(rMap).forEach(([date, entry]) => {
-      const diff = daysBetween(date, today);
-      if (diff >= 0 && diff < days && entry && Number.isFinite(Number(entry.score))) {
-        scores.push(Number(entry.score));
-      }
-    });
-    if (!scores.length) return null;
-    return Math.round(scores.reduce((a, b) => a + b, 0) / scores.length);
   }
 
   function getMuscleWeeklySets(muscleName, offsetDaysStart = 0, spanDays = 7) {
@@ -304,7 +313,6 @@
     const today = getToday();
     const targetM = normText(muscleName);
     let total = 0;
-
     getLogs().forEach(l => {
       const diff = daysBetween(l.date, today);
       if (diff < offsetDaysStart || diff >= offsetDaysStart + spanDays) return;
@@ -350,7 +358,6 @@
       .filter(l => isSameExercise(l.exercise, exName) && (!excludeToday || l.date !== today))
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    // Agrupar por fecha (si hay duplicado el mismo día, conserva el último)
     const byDate = new Map();
     filtered.forEach(l => byDate.set(l.date, l));
     return [...byDate.values()].map(getSessionSummary).filter(Boolean);
@@ -368,7 +375,6 @@
       .map(([, v]) => Number(v?.score))
       .filter(Number.isFinite);
 
-    // Reactivo: 3 sesiones seguidas con Readiness < 65
     if (recentReadiness.length === 3 && recentReadiness.every(s => s < 65)) {
       return {
         reason: 'reactivo',
@@ -377,7 +383,6 @@
       };
     }
 
-    // Preventivo: 5–6 semanas (4–5 en déficit)
     const threshold = profile.nutritionPhase === 'deficit' ? 4 : 5;
     const weeks = getConsecutiveTrainingWeeks();
     if (weeks >= threshold) {
@@ -387,12 +392,19 @@
         detail: `Tu bloque ya acumula ${weeks} semanas seguidas${profile.nutritionPhase === 'deficit' ? ' en déficit' : ''}. Puedes activar 1 semana de Deload para limpiar fatiga.`
       };
     }
-
     return null;
   }
 
   window.ftCopilotEnableDeload = function () {
     localStorage.setItem('fittracker::deloadMode', 'true');
+    const pill = document.getElementById('deload-pill');
+    if (pill) {
+      pill.textContent = 'ON';
+      pill.className = 'px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-500/25 text-amber-300 border border-amber-400/40';
+    }
+    if (window.FitCloud && typeof window.FitCloud.syncOwnCloud === 'function') {
+      window.FitCloud.syncOwnCloud(350);
+    }
     if (typeof window.rerenderCurrentDay === 'function') window.rerenderCurrentDay();
     notify('Modo Deload activado (recorta 1–2 series y trabaja en RIR 3–4)');
   };
@@ -418,17 +430,13 @@
       return true;
     });
 
-    // Priorizar S-Tier primero, luego A-Tier
     filtered.sort((a, b) => (a.tier === 'S' ? 0 : 1) - (b.tier === 'S' ? 0 : 1));
     return filtered.slice(0, 2);
   }
 
   function detectPlateau4thSession(exName, history, rMap) {
-    // Estrictamente a partir de la 4ª sesión consecutiva sin progreso
     if (history.length < 4) return false;
     const last4 = history.slice(-4);
-
-    // Excluir si alguna de las 4 tuvo Readiness < 65 (fatiga puntual, no estancamiento real)
     const hasLowReadiness = last4.some(s => {
       const r = rMap[s.date];
       return r && Number(r.score) < 65;
@@ -437,11 +445,9 @@
 
     const first = last4[0];
     const last = last4[3];
-    // Verifica que no haya subido ni peso máximo ni repeticiones totales ni 1RM estimado
     const noWeightGain = last.maxWeight <= first.maxWeight;
     const noRepGain = last.totalReps <= first.totalReps && last.maxReps <= first.maxReps;
     const no1RMGain = last.best1RM <= first.best1RM * 1.01;
-
     return noWeightGain && noRepGain && no1RMGain;
   }
 
@@ -455,9 +461,9 @@
     const history = getExerciseHistory(exName, true);
 
     const result = {
-      badge: null,         // { tone: 'emerald'|'cyan'|'amber', icon, text }
-      volumeAction: null,  // { type: 'add'|'sub'|'reset', text }
-      plateau: null        // { replacements: [...], canAddSet: bool }
+      badge: null,
+      volumeAction: null,
+      plateau: null
     };
 
     // 1. Modo Deload activo
@@ -503,7 +509,6 @@
         text: `Peso corporal: intenta superar ${last.maxReps} reps en tu mejor serie (RIR ${targets.targetRir})`
       };
     } else if (prev && last.maxWeight > prev.maxWeight && last.maxReps <= targets.min - 2) {
-      // Plan B para saltos grandes de mancuernas/placas
       result.badge = {
         tone: 'amber',
         icon: 'ph-arrow-counter-clockwise',
@@ -541,7 +546,7 @@
       };
     }
 
-    // 5. Regulador de Series Semanales (cada 2 semanas)
+    // 5. Regulador de Series Semanales
     const muscle = item.muscle || (typeof window.getMuscleForExercise === 'function' ? window.getMuscleForExercise(exName) : '');
     const isPriority = Array.isArray(profile.priorityMuscles) && profile.priorityMuscles.some(m => normText(m) === normText(muscle));
     const maxWeekly = profile.level === 'beginner' ? 12 : (isPriority ? 20 : 14);
@@ -549,18 +554,8 @@
     const setsW2 = getMuscleWeeklySets(muscle, 7, 7);
     const avgReadiness = getAvgReadiness(7);
 
-    // Si subió de peso y venía haciendo > 3 series, sugerir volver a base
-    if (prev && last.maxWeight > prev.maxWeight && last.setCount > 3 && !isDismissedThisWeek(`vol_${item.id}`)) {
-      result.volumeAction = {
-        type: 'reset',
-        text: `Subiste carga con ${last.setCount} series. Puedes volver a 3 series base con este nuevo peso.`
-      };
-    }
-    // Caída de rendimiento 2 sesiones seguidas con buen Readiness -> recorte preventivo -1 serie
-    else if (history.length >= 3 && !isDismissedThisWeek(`vol_${item.id}`)) {
-      const s1 = history[history.length - 3];
-      const s2 = history[history.length - 2];
-      const s3 = history[history.length - 1];
+    if (history.length >= 3 && !isDismissedThisWeek(`vol_${item.id}`)) {
+      const [s1, s2, s3] = history.slice(-3);
       const dropTwo = s3.best1RM < s2.best1RM && s2.best1RM < s1.best1RM;
       if (dropTwo && (avgReadiness === null || avgReadiness >= 65) && last.setCount > 2) {
         result.volumeAction = {
@@ -570,7 +565,6 @@
       }
     }
 
-    // Margen para +1 serie (2 semanas estables + Readiness >= 72 + no déficit + bajo techo)
     if (
       !result.volumeAction &&
       setsW1 > 0 && setsW2 > 0 &&
@@ -599,24 +593,33 @@
 
   // ---------------- ACCIONES DEL COPILOTO SOBRE LA TARJETA ----------------
   window.ftCopilotAddOneSet = function (slotId) {
+    if (!isTodaySelected()) {
+      notify('Solo puedes modificar series en el día de hoy', true);
+      return;
+    }
     const card = document.querySelector(`[data-ft-copilot-slot="${slotId}"]`);
     const addBtn = card?.querySelector('button[onclick^="addSet("]');
-    if (addBtn) {
+    if (addBtn && !addBtn.disabled) {
       addBtn.click();
       notify('Copiloto: +1 serie agregada a este ejercicio');
     } else {
-      notify('Usa el botón + Agregar Serie de la tarjeta para sumar la serie');
+      notify('Usa el botón + Añadir Serie de la tarjeta para sumar la serie');
     }
   };
 
   window.ftCopilotSubOneSet = function (slotId) {
+    if (!isTodaySelected()) {
+      notify('Solo puedes modificar series en el día de hoy', true);
+      return;
+    }
     const card = document.querySelector(`[data-ft-copilot-slot="${slotId}"]`);
     const remBtns = card?.querySelectorAll('button[onclick^="removeSet("]');
-    if (remBtns && remBtns.length > 1) {
-      remBtns[remBtns.length - 1].click();
+    const remBtn = remBtns && remBtns.length ? remBtns[remBtns.length - 1] : null;
+    if (remBtn && !remBtn.disabled) {
+      remBtn.click();
       notify('Copiloto: −1 serie recortada para cuidar recuperación');
     } else {
-      notify('Quita la última serie manualmente desde la tabla');
+      notify('Debe quedar al menos 1 serie activa en el ejercicio', true);
     }
   };
 
@@ -630,7 +633,6 @@
   // ---------------- MODAL FICHA DE PERFIL Y OBJETIVOS ----------------
   function ensureProfileModal() {
     if (document.getElementById('ft-copilot-profile-modal')) return;
-
     const wrap = document.createElement('div');
     wrap.innerHTML = `
       <div id="ft-copilot-profile-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-[92] hidden items-end sm:items-center justify-center p-3 sm:p-4">
@@ -645,35 +647,32 @@
             </button>
           </div>
 
-          <div class="p-5 overflow-y-auto space-y-5 text-xs">
+          <div class="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
             <!-- BLOQUE A: MODO -->
             <div class="space-y-2">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">A. Modo de Trabajo</p>
-              <div class="grid grid-cols-1 gap-2">
-                <label class="flex items-start gap-3 p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/35 cursor-pointer">
-                  <input type="radio" name="cp-mode" value="copilot" class="mt-0.5 accent-emerald-500">
-                  <div>
-                    <span class="font-bold text-emerald-300 block">Conservar mi rutina actual (Copiloto)</span>
-                    <span class="text-[11px] text-slate-400">Sugiere cargas, series, descargas y rotaciones sobre lo que ya entrenas.</span>
-                  </div>
-                </label>
-                <label class="flex items-start gap-3 p-3 rounded-2xl bg-slate-900 border border-slate-800 opacity-75 cursor-pointer">
-                  <input type="radio" name="cp-mode" value="wizard" class="mt-0.5 accent-purple-500">
-                  <div>
-                    <span class="font-bold text-slate-200 block">Generador desde cero (Wizard · Fase 3D)</span>
-                    <span class="text-[11px] text-slate-400">Dejará tus datos listos para cuando quieras generar un bloque nuevo desde cero.</span>
-                  </div>
-                </label>
-              </div>
+              <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">A. Modo de uso</p>
+              <label class="flex items-start gap-3 p-3 rounded-2xl bg-slate-900 border border-slate-800 cursor-pointer">
+                <input type="radio" name="cp-mode" value="copilot" class="mt-0.5 accent-emerald-500">
+                <div>
+                  <span class="font-bold text-white block">Mantener mi rutina actual (Copiloto)</span>
+                  <span class="text-[11px] text-slate-400">Sugiere cargas, series, descargas y rotaciones sobre lo que ya entrenas.</span>
+                </div>
+              </label>
+              <label class="flex items-start gap-3 p-3 rounded-2xl bg-slate-900 border border-slate-800 opacity-75 cursor-pointer">
+                <input type="radio" name="cp-mode" value="wizard" class="mt-0.5 accent-purple-500">
+                <div>
+                  <span class="font-bold text-slate-200 block">Generador desde cero (Wizard · Fase 3D)</span>
+                  <span class="text-[11px] text-slate-400">Dejará tus datos listos para cuando quieras generar una rutina completa nueva.</span>
+                </div>
+              </label>
             </div>
 
-            <!-- BLOQUE B: ENTRENAMIENTO -->
+            <!-- BLOQUE B: VARIABLES DE ENTRENAMIENTO -->
             <div class="space-y-3 pt-2 border-t border-slate-800">
               <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">B. Variables de Entrenamiento</p>
-
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label class="text-[11px] text-slate-400 font-semibold block mb-1">Meta principal</label>
+                  <label class="text-[11px] text-slate-400 font-semibold block mb-1">Objetivo</label>
                   <select id="cp-goal" class="w-full rounded-xl px-3 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
                     <option value="hypertrophy">Hipertrofia</option>
                     <option value="strength">Fuerza</option>
@@ -690,10 +689,10 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-3 gap-2.5">
+              <div class="grid grid-cols-3 gap-2">
                 <div>
-                  <label class="text-[11px] text-slate-400 font-semibold block mb-1">Días / sem</label>
-                  <select id="cp-days" class="w-full rounded-xl px-3 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
+                  <label class="text-[11px] text-slate-400 font-semibold block mb-1">Días/sem</label>
+                  <select id="cp-days" class="w-full rounded-xl px-2.5 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
                     <option value="2">2 días</option>
                     <option value="3">3 días</option>
                     <option value="4">4 días</option>
@@ -703,7 +702,7 @@
                 </div>
                 <div>
                   <label class="text-[11px] text-slate-400 font-semibold block mb-1">Duración</label>
-                  <select id="cp-mins" class="w-full rounded-xl px-3 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
+                  <select id="cp-mins" class="w-full rounded-xl px-2.5 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
                     <option value="45">40–45 min</option>
                     <option value="70">60–75 min</option>
                     <option value="90">80–90 min</option>
@@ -711,7 +710,7 @@
                 </div>
                 <div>
                   <label class="text-[11px] text-slate-400 font-semibold block mb-1">Equipo</label>
-                  <select id="cp-equip" class="w-full rounded-xl px-3 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
+                  <select id="cp-equip" class="w-full rounded-xl px-2.5 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
                     <option value="commercial">Gym full</option>
                     <option value="basic">Gym básico</option>
                     <option value="home">Casa</option>
@@ -741,7 +740,6 @@
             <!-- BLOQUE C: NUTRICIÓN Y RECUPERACIÓN -->
             <div class="space-y-3 pt-2 border-t border-slate-800">
               <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">C. Nutrición y Recuperación</p>
-
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
                   <label class="text-[11px] text-slate-400 font-semibold block mb-1">Fase nutricional</label>
@@ -759,23 +757,23 @@
 
               <div class="grid grid-cols-4 gap-2">
                 <div>
-                  <label class="text-[10px] text-slate-400 block mb-1">Sexo</label>
+                  <label class="text-[10px] text-slate-400 font-semibold block mb-1">Sexo</label>
                   <select id="cp-sex" class="w-full rounded-xl px-2 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
-                    <option value="male">H</option>
-                    <option value="female">M</option>
+                    <option value="male">Hombre</option>
+                    <option value="female">Mujer</option>
                   </select>
                 </div>
                 <div>
-                  <label class="text-[10px] text-slate-400 block mb-1">Edad</label>
-                  <input type="number" id="cp-age" class="w-full rounded-xl px-2 py-2 bg-slate-900 border border-slate-700 text-white font-semibold text-center outline-none">
+                  <label class="text-[10px] text-slate-400 font-semibold block mb-1">Edad</label>
+                  <input type="number" id="cp-age" min="15" max="85" class="w-full rounded-xl px-2 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
                 </div>
                 <div>
-                  <label class="text-[10px] text-slate-400 block mb-1">Altura cm</label>
-                  <input type="number" id="cp-height" class="w-full rounded-xl px-2 py-2 bg-slate-900 border border-slate-700 text-white font-semibold text-center outline-none">
+                  <label class="text-[10px] text-slate-400 font-semibold block mb-1">Altura cm</label>
+                  <input type="number" id="cp-height" min="120" max="220" class="w-full rounded-xl px-2 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
                 </div>
                 <div>
-                  <label class="text-[10px] text-slate-400 block mb-1">Peso kg</label>
-                  <input type="number" step="0.1" id="cp-weight" class="w-full rounded-xl px-2 py-2 bg-slate-900 border border-slate-700 text-white font-semibold text-center outline-none">
+                  <label class="text-[10px] text-slate-400 font-semibold block mb-1">Peso kg</label>
+                  <input type="number" step="0.5" id="cp-weight" min="35" max="200" class="w-full rounded-xl px-2 py-2 bg-slate-900 border border-slate-700 text-white font-semibold outline-none">
                 </div>
               </div>
 
@@ -826,7 +824,12 @@
       window.saveTdeeTarget(kcal);
     } else {
       writeLS(getKey(getPid(), 'tdeeTarget'), kcal);
+      if (typeof tdeeTarget !== 'undefined') tdeeTarget = kcal;
     }
+    if (window.FitCloud && typeof window.FitCloud.syncOwnCloud === 'function') {
+      window.FitCloud.syncOwnCloud(400);
+    }
+    if (typeof window.renderBodyTab === 'function') window.renderBodyTab();
     notify(`Meta calórica actualizada a ${kcal} kcal`);
   };
 
@@ -843,8 +846,8 @@
     btn.className = isActive
       ? 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-900 text-slate-400 border border-slate-700 transition'
       : (group === 'priority'
-          ? 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 transition'
-          : 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/50 transition');
+        ? 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 transition'
+        : 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/50 transition');
   };
 
   window.ftOpenCopilotProfile = function () {
@@ -871,14 +874,16 @@
     const prioWrap = document.getElementById('cp-priority-wrap');
     prioWrap.innerHTML = ALL_MUSCLES.map(m => {
       const on = (prof.priorityMuscles || []).includes(m);
-      return `<button type="button" data-val="${escAttr(m)}" data-active="${on ? '1' : '0'}" onclick="ftToggleCopilotChip(this, 'priority')"
+      return `<button type="button" data-val="${escAttr(m)}" data-active="${on ? '1' : '0'}"
+        onclick="ftToggleCopilotChip(this, 'priority')"
         class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${on ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50' : 'bg-slate-900 text-slate-400 border border-slate-700'} transition">${escHtml(m)}</button>`;
     }).join('');
 
     const jointWrap = document.getElementById('cp-joints-wrap');
     jointWrap.innerHTML = JOINT_OPTIONS.map(j => {
       const on = (prof.jointCares || []).includes(j.id);
-      return `<button type="button" data-val="${escAttr(j.id)}" data-active="${on ? '1' : '0'}" onclick="ftToggleCopilotChip(this, 'joint')"
+      return `<button type="button" data-val="${escAttr(j.id)}" data-active="${on ? '1' : '0'}"
+        onclick="ftToggleCopilotChip(this, 'joint')"
         class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${on ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50' : 'bg-slate-900 text-slate-400 border border-slate-700'} transition">${escHtml(j.label)}</button>`;
     }).join('');
 
@@ -943,13 +948,12 @@
     btn.setAttribute('onclick', 'ftOpenCopilotProfile()');
     btn.className = 'w-full px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold flex items-center gap-2.5 transition mb-2';
     btn.innerHTML = '<i class="ph ph-sliders-horizontal text-base"></i> Perfil y Objetivos (Copiloto)';
-
     anchor.parentElement.insertBefore(btn, anchor);
   }
 
   function updateVersionLabel() {
     const verEl = document.getElementById('fittracker-real-version');
-    if (verEl) verEl.textContent = `FitTracker ${COPILOT_VERSION} · Copiloto`;
+    if (verEl) verEl.textContent = `FitTracker ${window.FITTRACKER_VERSION || COPILOT_VERSION} · Copiloto`;
   }
 
   // ---------------- RENDER DEL COPILOTO EN TARJETAS Y BANNER DELOAD ----------------
@@ -982,7 +986,6 @@
         </button>
       </div>
     `;
-
     const listEl = document.getElementById('exercises-list');
     if (listEl && listEl.parentNode) listEl.parentNode.insertBefore(box, listEl);
   }
@@ -999,12 +1002,13 @@
       const exName = typeof window.getActiveExerciseName === 'function' ? window.getActiveExerciseName(item) : item.name;
       const profile = getAthleteProfile();
       const evalRes = evaluateExerciseCopilot(item, exName, profile);
+      const readOnly = !isTodaySelected();
 
       const container = document.createElement('div');
       container.dataset.ftCopilotPanel = '1';
       container.className = 'mt-2.5 space-y-2';
 
-      // 1. Badge compacto de carga/reps
+      // 1. Badge compacto de carga/reps (visible siempre como referencia)
       if (evalRes.badge) {
         const toneMap = {
           emerald: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35',
@@ -1020,8 +1024,8 @@
         `;
       }
 
-      // 2. Sugerencia estructural de series (+1 / -1 / reset)
-      if (evalRes.volumeAction) {
+      // 2. Sugerencia estructural de series (+1 / -1) — solo en el día de Hoy
+      if (evalRes.volumeAction && !readOnly) {
         const va = evalRes.volumeAction;
         const actionBtn = va.type === 'add'
           ? `<button type="button" onclick="ftCopilotAddOneSet('${escAttr(item.id)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">Aplicar +1 serie</button>`
@@ -1047,7 +1051,7 @@
           </button>
         `).join('');
 
-        const addSetBtn = evalRes.plateau.canAddSet
+        const addSetBtn = (evalRes.plateau.canAddSet && !readOnly)
           ? `<button type="button" onclick="ftCopilotAddOneSet('${escAttr(item.id)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 border border-emerald-400/40 text-[11px] font-bold">+1 serie</button>`
           : '';
 
@@ -1098,7 +1102,6 @@
         const res = orig.apply(this, arguments);
         injectDrawerButton();
         updateVersionLabel();
-        setTimeout(updateVersionLabel, 100);
         return res;
       };
       window[fnName].__ftCopilotVerHooked = true;
@@ -1111,16 +1114,12 @@
     injectDrawerButton();
     updateVersionLabel();
     renderDeloadBanner();
-    setTimeout(() => {
-      injectDrawerButton();
-      updateVersionLabel();
-    }, 450);
     console.log(`[FitTracker] Copilot ${COPILOT_VERSION} activo`);
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => setTimeout(init, 90));
+    document.addEventListener('DOMContentLoaded', init);
   } else {
-    setTimeout(init, 90);
+    init();
   }
 })();
