@@ -4,7 +4,7 @@
    GitHub Pages evitando caché HTTP pegada.
 =================================================================== */
 
-const CACHE_NAME = 'fittracker-v2.3.3';
+const CACHE_NAME = 'fittracker-v2.4.0';
 
 const CORE_ASSETS = [
   './',
@@ -13,6 +13,7 @@ const CORE_ASSETS = [
   './supabase-sync.js',
   './v21-upgrades.js',
   './bloque2-alvaro-config.js',
+   './v24-controls.js',
   './icon-192x192.png',
   './icon-512x512.png',
   './apple-touch-icon.png',
