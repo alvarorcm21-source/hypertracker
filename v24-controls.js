@@ -1,16 +1,16 @@
 /* =====================================================================
-   FITTRACKER CONTROLS — v2.4.2
-   1. Bloqueo de registro en fechas distintas a "Hoy"
-   2. Swapper completo con toda la Guía Nippard (todos los músculos)
+   FITTRACKER CONTROLS — v2.5.3
+   1. Bloqueo de registro en fechas distintas a "Hoy" (con Analíticas activas)
+   2. Swapper completo con toda la Guía Nippard (sin botón duplicado)
    3. Sustraer cualquier ejercicio del día (semanal o permanente)
-   4. Mover ejercicios a cualquier puesto con desplazamiento en cadena
-   5. Fix: resolución real de templateId + lectura fresca inmediata
-      al sustraer, mover o agregar ejercicios
+   4. Mover ejercicios con desplazamiento en cadena
+   5. Parche anti-autocompletado de tarjetas + sync completo con Ariel y v21
 ===================================================================== */
 (function () {
   'use strict';
 
-  const CONTROLS_VERSION = 'v2.4.2';
+  const CONTROLS_VERSION = window.FITTRACKER_VERSION || 'v2.5.3';
+  window.FITTRACKER_VERSION = CONTROLS_VERSION;
 
   // ---------------- HELPERS SEGUROS ----------------
   function escHtml(str) {
@@ -38,6 +38,10 @@
 
   function getPid() {
     return typeof viewingProfileId !== 'undefined' ? viewingProfileId : 'alvaro';
+  }
+
+  function isAdmin() {
+    return typeof isAdminSession !== 'undefined' && Boolean(isAdminSession);
   }
 
   function getWeek() {
@@ -89,7 +93,7 @@
     else localStorage.setItem(key, JSON.stringify(val));
   }
 
-  // Resolución tolerante del día activo (evita retornos nulos por distinta estructura)
+  // Resolución tolerante del día activo
   function getCurrentDayInfo() {
     if (typeof window.getCurrentDayResolved === 'function') {
       const res = window.getCurrentDayResolved();
@@ -128,10 +132,6 @@
       if (!store[weekId]) store[weekId] = {};
       store[weekId][templateId] = newItems;
       writeLS(key, store);
-      if (typeof weeklyTemplateItems !== 'undefined') {
-        if (!weeklyTemplateItems[weekId]) weeklyTemplateItems[weekId] = {};
-        weeklyTemplateItems[weekId][templateId] = newItems;
-      }
     } else {
       const key = pKey(pid, 'templateItems');
       const store = readLS(key, {});
@@ -140,7 +140,7 @@
       if (typeof customTemplateItems !== 'undefined') {
         customTemplateItems[templateId] = newItems;
       }
-      // Limpia también una eventual copia semanal para que el cambio permanente se vea al instante
+      // Limpia copia semanal para que el cambio permanente se refleje al instante
       const wKey = pKey(pid, 'weeklyTemplateItems');
       const wStore = readLS(wKey, {});
       if (wStore[weekId] && wStore[weekId][templateId]) {
@@ -149,16 +149,43 @@
       }
     }
 
-    if (typeof window.pushTemplatesToCloud === 'function') {
-      window.pushTemplatesToCloud(pid);
-    } else if (window.FitCloud && typeof window.FitCloud.syncOwnCloud === 'function') {
-      window.FitCloud.syncOwnCloud(350);
+    // Sincronizar memoria privada de v21-upgrades.js
+    if (typeof window.reloadUpgradeProfileState === 'function') {
+      window.reloadUpgradeProfileState(pid);
+    }
+
+    // Sincronizar nube propia y avisar cambios pendientes para Ariel si aplica
+    if (window.FitCloud) {
+      if (typeof window.FitCloud.syncOwnCloud === 'function') {
+        window.FitCloud.syncOwnCloud(350);
+      }
+      if (isAdmin() && pid === 'ariel' && typeof window.FitCloud.markPendingArielChanges === 'function') {
+        window.FitCloud.markPendingArielChanges();
+      }
     }
   }
 
   function refreshWorkoutUI() {
     if (typeof window.renderDaySelector === 'function') window.renderDaySelector();
     if (typeof window.rerenderCurrentDay === 'function') window.rerenderCurrentDay();
+  }
+
+  // ---------------- ANTI-AUTOCOMPLETADO DE TARJETAS ----------------
+  function suppressPaymentAutofill(rootEl) {
+    if (!rootEl) return;
+    const inputs = rootEl.querySelectorAll('input[type="number"], input[inputmode="decimal"], input[inputmode="numeric"]');
+    inputs.forEach((inp, idx) => {
+      inp.setAttribute('autocomplete', 'off');
+      inp.setAttribute('autocorrect', 'off');
+      inp.setAttribute('autocapitalize', 'off');
+      inp.setAttribute('spellcheck', 'false');
+      inp.setAttribute('data-form-type', 'other');
+      inp.setAttribute('data-lpignore', 'true');
+      inp.setAttribute('data-1p-ignore', 'true');
+      if (!inp.getAttribute('name')) {
+        inp.setAttribute('name', `ft_num_${idx}`);
+      }
+    });
   }
 
   // ---------------- HOOK LECTURA FRESCA DE PLANTILLAS ----------------
@@ -169,13 +196,11 @@
         const usePid = pid || getPid();
         const weekId = getWeek();
 
-        // 1. Prioridad: override semanal recién guardado en localStorage
         const wStore = readLS(pKey(usePid, 'weeklyTemplateItems'), {});
         if (wStore[weekId] && Array.isArray(wStore[weekId][templateId])) {
           return wStore[weekId][templateId];
         }
 
-        // 2. Prioridad: plantilla personalizada permanente en localStorage
         const pStore = readLS(pKey(usePid, 'templateItems'), {});
         if (Array.isArray(pStore[templateId])) {
           return pStore[templateId];
@@ -186,13 +211,12 @@
       window.getDayItemsByTemplate.__ftFreshReadHooked = true;
     }
 
-    // Limpiar también cambios semanales al pulsar "Restaurar día"
     const origReset = window.resetDayLayout;
     if (typeof origReset === 'function' && !origReset.__ftResetWeekHooked) {
       window.resetDayLayout = function () {
         const dayInfo = getCurrentDayInfo();
+        const pid = getPid();
         if (dayInfo && dayInfo.templateId) {
-          const pid = getPid();
           const weekId = getWeek();
           const wKey = pKey(pid, 'weeklyTemplateItems');
           const wStore = readLS(wKey, {});
@@ -202,6 +226,15 @@
           }
         }
         const res = origReset.apply(this, arguments);
+        if (typeof window.reloadUpgradeProfileState === 'function') {
+          window.reloadUpgradeProfileState(pid);
+        }
+        if (window.FitCloud) {
+          if (typeof window.FitCloud.syncOwnCloud === 'function') window.FitCloud.syncOwnCloud(350);
+          if (isAdmin() && pid === 'ariel' && typeof window.FitCloud.markPendingArielChanges === 'function') {
+            window.FitCloud.markPendingArielChanges();
+          }
+        }
         refreshWorkoutUI();
         return res;
       };
@@ -209,11 +242,11 @@
     }
   }
 
-  // ---------------- 0. FIX VERSIÓN EN CONSOLA LATERAL ----------------
+  // ---------------- 0. VERSIÓN EN CONSOLA LATERAL ----------------
   function updateDrawerVersionLabel() {
     const verEl = document.getElementById('fittracker-real-version');
     if (verEl && !verEl.textContent.includes('Copiloto')) {
-      verEl.textContent = `FitTracker ${CONTROLS_VERSION}`;
+      verEl.textContent = `FitTracker ${window.FITTRACKER_VERSION || CONTROLS_VERSION}`;
     }
   }
 
@@ -224,7 +257,6 @@
       window[fnName] = function () {
         const res = orig.apply(this, arguments);
         updateDrawerVersionLabel();
-        setTimeout(updateDrawerVersionLabel, 80);
         return res;
       };
       window[fnName].__ftVerHooked = true;
@@ -256,7 +288,16 @@
   }
 
   function applyTodayGuards() {
-    ['persistExerciseLog', 'ftUpdateSetField', 'updateSetData', 'addSet', 'removeSet', 'setSetTechnique'].forEach(guardTodayOnly);
+    [
+      'saveSlotData',
+      'saveSupersetData',
+      'persistExerciseLog',
+      'ftUpdateSetField',
+      'updateSetData',
+      'addSet',
+      'removeSet',
+      'setSetTechnique'
+    ].forEach(guardTodayOnly);
   }
 
   // ---------------- 2. SWAPPER COMPLETO GUÍA NIPPARD ----------------
@@ -438,7 +479,7 @@
     saveItemsForDay(dayInfo.templateId, items, onlyThisWeek);
 
     if (typeof currentExerciseIdx !== 'undefined') {
-      currentExerciseIdx = Math.max(0, Math.min(fromIdx, items.length - 1));
+      currentExerciseIdx = Math.max(0, Math.min(toIdx, items.length - 1));
     }
 
     const movedName = moved.isSuperset
@@ -568,58 +609,24 @@
     `;
     document.body.appendChild(wrap);
   }
-// ---------------- 5. BLOQUEO DE AUTOFILL DE TARJETAS / PAGOS ----------------
-  function suppressPaymentAutofill(rootEl) {
-    if (!rootEl) return;
-    const stamp = Date.now().toString(36);
-    rootEl.querySelectorAll('input[type="number"]').forEach((inp, idx) => {
-      if (inp.dataset.ftNoAutofill === '1') return;
-      const isDecimal =
-        inp.getAttribute('inputmode') === 'decimal' ||
-        String(inp.getAttribute('step') || '').includes('.') ||
-        String(inp.getAttribute('placeholder') || '').toLowerCase().includes('kg');
 
-      inp.type = 'text';
-      inp.setAttribute('inputmode', isDecimal ? 'decimal' : 'numeric');
-      inp.setAttribute('autocomplete', 'off');
-      inp.setAttribute('autocorrect', 'off');
-      inp.setAttribute('autocapitalize', 'off');
-      inp.setAttribute('spellcheck', 'false');
-      inp.setAttribute('aria-autocomplete', 'none');
-      inp.setAttribute('data-form-type', 'other');
-      inp.setAttribute('data-lpignore', 'true');
-      inp.setAttribute('data-1p-ignore', 'true');
-      inp.setAttribute('data-bwignore', 'true');
-      inp.setAttribute('name', `ft_gym_${stamp}_${idx}`);
-      inp.dataset.ftNoAutofill = '1';
-
-      // Mantiene solo números (y convierte coma decimal a punto antes de guardar)
-      inp.addEventListener('input', () => {
-        const cleaned = isDecimal
-          ? inp.value.replace(',', '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
-          : inp.value.replace(/[^0-9]/g, '');
-        if (cleaned !== inp.value) inp.value = cleaned;
-      }, true);
-    });
-  }
   // ---------------- DECORADOR DE TARJETA DE EJERCICIO ----------------
   function hookCardBuilder() {
     const origBuild = window.buildExerciseCardElement;
     if (typeof origBuild !== 'function' || origBuild.__ftControlsHooked) return;
 
     window.buildExerciseCardElement = function (item) {
-  const el = origBuild.apply(this, arguments);
-  if (!el || !item) return el;
-  suppressPaymentAutofill(el);
+      const el = origBuild.apply(this, arguments);
+      if (!el || !item) return el;
 
       const exName = item.isSuperset
         ? (item.title || 'Super Serie')
         : (typeof getActiveExerciseName === 'function' ? getActiveExerciseName(item) : item.name);
 
+      // Oculta el swapper duplicado de la cabecera (se usa el botón Cambiar de la barra compacta)
       const swapBtn = el.querySelector('button[onclick^="toggleSwapper("]');
       if (swapBtn && !item.isSuperset) {
-        swapBtn.setAttribute('onclick', `ftOpenFullNippardSwap('${escAttr(item.id)}', '${escAttr(exName)}')`);
-        swapBtn.title = 'Cambiar ejercicio (Guía Nippard completa)';
+        swapBtn.classList.add('hidden');
       }
 
       if (!el.querySelector('[data-ft-controls-bar="1"]')) {
@@ -678,6 +685,7 @@
           const allowInReadOnly =
             oc.includes('ftGoToToday') ||
             oc.includes('toggleGuide') ||
+            oc.includes('openExerciseAnalyticsModal') ||
             oc.includes('ftOpenMoveModal') ||
             oc.includes('ftOpenRemoveModal') ||
             oc.includes('ftOpenFullNippardSwap') ||
@@ -690,6 +698,7 @@
         });
       }
 
+      suppressPaymentAutofill(el);
       return el;
     };
 
@@ -706,8 +715,8 @@
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => setTimeout(init, 60));
+    document.addEventListener('DOMContentLoaded', init);
   } else {
-    setTimeout(init, 60);
+    init();
   }
 })();
