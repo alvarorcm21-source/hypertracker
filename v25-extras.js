@@ -1,16 +1,18 @@
 /* =====================================================================
-   FITTRACKER EXTRAS — v2.5.5
+   FITTRACKER EXTRAS — v2.5.6
    Módulo independiente (no modifica nombres ni rutinas base):
    1. Paleta visual: Ámbar en ejercicios + Verde neón suave en calentamientos
    2. Candado automático en ejercicios completados hoy + botón Desbloquear
    3. Navegación inteligente (< / >) que salta ejercicios ya completados
    4. Selector opcional de calentamientos con checklist por sesión
+   5. Escudo global anti-autocompletado de tarjetas en TODOS los módulos
 ===================================================================== */
 (function () {
   'use strict';
 
-  const EXTRAS_VERSION = 'v2.5.5';
+  const EXTRAS_VERSION = 'v2.5.6';
   const unlockedTodayMap = {}; // { "YYYY-MM-DD::pid::slotId": true }
+  let autofillSeq = 0;
 
   // ---------------- CATÁLOGO DE CALENTAMIENTOS OPCIONALES ----------------
   const WARMUP_PROTOCOLS = {
@@ -237,7 +239,6 @@
     const existing = document.getElementById('ft-optional-warmup-panel');
     const items = getCurrentDayItems();
 
-    // En días de descanso no se muestra
     if (!items || items.length === 0) {
       if (existing) existing.remove();
       return;
@@ -340,12 +341,10 @@
       const el = origBuild.apply(this, arguments);
       if (!el || !item) return el;
 
-      // A) Aplicar color Ámbar a ejercicios (Verde neón si fuera calentamiento)
       const cardBox = el.querySelector('.rounded-3xl') || el;
       const isWarmup = Boolean(item.isWarmup || String(item.id || '').includes('warmup'));
       cardBox.classList.add(isWarmup ? 'ft-card-neon-green' : 'ft-card-amber');
 
-      // B) Candado en ejercicios completados hoy (solo si estamos en "Hoy")
       if (isTodaySelected() && isItemDoneToday(item)) {
         const unlocked = isSlotUnlocked(item.id);
         const lockBanner = document.createElement('div');
@@ -365,7 +364,6 @@
           `;
           el.prepend(lockBanner);
 
-          // Deshabilitar inputs y botones de edición/guardado, manteniendo navegación, guía y analíticas
           el.querySelectorAll('input, select, textarea').forEach(inp => {
             inp.disabled = true;
             inp.classList.add('opacity-60', 'cursor-not-allowed');
@@ -395,7 +393,7 @@
               <span class="truncate"><strong>Editando ejercicio guardado</strong></span>
             </div>
             <button type="button" onclick="ftRelockCompletedSlot('${escAttr(item.id)}')"
-              class="px-2.5 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-500/40 text-[11px] font-bold shrink-0">
+              class="px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-500/40 text-[11px] font-bold shrink-0">
               Bloquear
             </button>
           `;
@@ -403,6 +401,7 @@
         }
       }
 
+      suppressPaymentAutofillEverywhere(el);
       return el;
     };
 
@@ -422,7 +421,6 @@
         const dir = delta >= 0 ? 1 : -1;
         const curIdx = typeof currentExerciseIdx === 'number' ? currentExerciseIdx : 0;
 
-        // Buscar el siguiente ejercicio NO completado en esa dirección
         let probe = curIdx + dir;
         while (probe >= 0 && probe < items.length) {
           if (!isItemDoneToday(items[probe])) {
@@ -438,13 +436,11 @@
           probe += dir;
         }
 
-        // Si no quedan pendientes en esa dirección, usar comportamiento normal
         return origNav.apply(this, arguments);
       };
       window.navigateExercise.__ftSmartNavHooked = true;
     }
 
-    // Re-bloquear automáticamente al volver a guardar un ejercicio editado
     ['saveSlotData', 'saveSupersetData'].forEach(fnName => {
       const orig = window[fnName];
       if (typeof orig !== 'function' || orig.__ftRelockHooked) return;
@@ -456,16 +452,116 @@
       window[fnName].__ftRelockHooked = true;
     });
 
-    // Sincronizar barra de calentamiento en cada render del día
     const origRerender = window.rerenderCurrentDay;
     if (typeof origRerender === 'function' && !origRerender.__ftWarmupHooked) {
       window.rerenderCurrentDay = function () {
         const res = origRerender.apply(this, arguments);
         renderOptionalWarmupBar();
+        suppressPaymentAutofillEverywhere(document);
         return res;
       };
       window.rerenderCurrentDay.__ftWarmupHooked = true;
     }
+  }
+
+  // ---------------- 5. ESCUDO GLOBAL ANTI-AUTOCOMPLETADO DE TARJETAS ----------------
+  function isAuthOrProtectedInput(inp) {
+    if (!inp || inp.tagName !== 'INPUT') return true;
+    const t = String(inp.getAttribute('type') || inp.type || '').toLowerCase();
+    if (['email', 'password', 'date', 'file', 'checkbox', 'radio', 'hidden', 'submit', 'button'].includes(t)) {
+      return true;
+    }
+    if (inp.closest('#user-select-screen, #nexus-auth-form, #fitcloud-login-view')) {
+      return true;
+    }
+    return false;
+  }
+
+  function hardenNumericInput(inp) {
+    if (!inp || inp.dataset.ftNoPayAutofill === '1' || isAuthOrProtectedInput(inp)) return;
+
+    const rawType = String(inp.getAttribute('type') || inp.type || '').toLowerCase();
+    const rawMode = String(inp.getAttribute('inputmode') || '').toLowerCase();
+    const isNumericField =
+      rawType === 'number' ||
+      rawMode === 'decimal' ||
+      rawMode === 'numeric';
+
+    if (!isNumericField) return;
+
+    const stepAttr = String(inp.getAttribute('step') || '');
+    const ph = String(inp.getAttribute('placeholder') || '').toLowerCase();
+    const idStr = String(inp.id || '').toLowerCase();
+    const isDecimal =
+      rawMode === 'decimal' ||
+      stepAttr.includes('.') ||
+      ph.includes('kg') ||
+      idStr.includes('weight') ||
+      idStr.includes('sleep') ||
+      idStr.includes('incline') ||
+      idStr.includes('speed');
+
+    if (rawType === 'number') {
+      const curVal = inp.value;
+      inp.type = 'text';
+      inp.value = curVal;
+    }
+
+    autofillSeq += 1;
+    inp.setAttribute('inputmode', isDecimal ? 'decimal' : 'numeric');
+    inp.setAttribute('autocomplete', 'off');
+    inp.setAttribute('autocorrect', 'off');
+    inp.setAttribute('autocapitalize', 'off');
+    inp.setAttribute('spellcheck', 'false');
+    inp.setAttribute('aria-autocomplete', 'none');
+    inp.setAttribute('data-form-type', 'other');
+    inp.setAttribute('data-lpignore', 'true');
+    inp.setAttribute('data-1p-ignore', 'true');
+    inp.setAttribute('data-bwignore', 'true');
+    inp.setAttribute('data-protonpass-ignore', 'true');
+    inp.setAttribute('name', `ft_gym_val_${Date.now().toString(36)}_${autofillSeq}`);
+    inp.dataset.ftNoPayAutofill = '1';
+
+    inp.addEventListener('input', () => {
+      const cleaned = isDecimal
+        ? inp.value.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
+        : inp.value.replace(/[^0-9]/g, '');
+      if (cleaned !== inp.value) {
+        inp.value = cleaned;
+      }
+    }, true);
+  }
+
+  function suppressPaymentAutofillEverywhere(root = document) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    root.querySelectorAll('input').forEach(hardenNumericInput);
+  }
+
+  function startGlobalAutofillShield() {
+    suppressPaymentAutofillEverywhere(document);
+
+    if (typeof MutationObserver !== 'undefined' && document.body && !window.__ftAutofillObserver) {
+      const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          for (const node of m.addedNodes) {
+            if (!node || node.nodeType !== 1) continue;
+            if (node.tagName === 'INPUT') {
+              hardenNumericInput(node);
+            } else if (typeof node.querySelectorAll === 'function') {
+              suppressPaymentAutofillEverywhere(node);
+            }
+          }
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      window.__ftAutofillObserver = observer;
+    }
+
+    document.addEventListener('focusin', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') {
+        hardenNumericInput(e.target);
+      }
+    }, true);
   }
 
   function initExtras() {
@@ -473,7 +569,8 @@
     hookCardDecorationsAndLock();
     hookSmartNavigation();
     renderOptionalWarmupBar();
-    console.log(`[FitTracker] Extras ${EXTRAS_VERSION} activos`);
+    startGlobalAutofillShield();
+    console.log(`[FitTracker] Extras ${EXTRAS_VERSION} activos (Escudo global anti-tarjetas ON)`);
   }
 
   if (document.readyState === 'loading') {
