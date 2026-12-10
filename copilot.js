@@ -9,7 +9,7 @@
 (function () {
   'use strict';
 
-  const COPILOT_VERSION = 'v2.5.0';
+  const COPILOT_VERSION = 'v2.5.2';
 
   const ALL_MUSCLES = [
     'Pectoral', 'Espalda', 'Hombros', 'Bíceps', 'Tríceps',
