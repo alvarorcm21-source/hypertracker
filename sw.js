@@ -1,12 +1,10 @@
-const CACHE_NAME = 'fittracker-v2.5.2;
-
+const CACHE_NAME = 'fittracker-v2.5.3';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './supabase-sync.js',
   './v21-upgrades.js',
-  './bloque2-alvaro-config.js',
   './v24-controls.js',
   './copilot.js',
   './icon-192x192.png',
