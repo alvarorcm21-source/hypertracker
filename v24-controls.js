@@ -1,14 +1,15 @@
 /* =====================================================================
-   FITTRACKER CONTROLS — v2.4.0
+   FITTRACKER CONTROLS — v2.4.1
    1. Bloqueo de registro en fechas distintas a "Hoy"
    2. Swapper completo con toda la Guía Nippard (todos los músculos)
    3. Sustraer cualquier ejercicio del día (semanal o permanente)
    4. Mover ejercicios a cualquier puesto con desplazamiento en cadena
+   5. Fix etiqueta de versión en consola + barra compacta sin aplastar títulos
 ===================================================================== */
 (function () {
   'use strict';
 
-  const CONTROLS_VERSION = 'v2.4.0';
+  const CONTROLS_VERSION = 'v2.4.1';
 
   // ---------------- HELPERS SEGUROS ----------------
   function escHtml(str) {
@@ -111,10 +112,33 @@
       }
     }
 
-    // Sincronizar a nube si existe helper activo
     if (typeof window.pushTemplatesToCloud === 'function') {
       window.pushTemplatesToCloud(pid);
+    } else if (window.FitCloud && typeof window.FitCloud.syncOwnCloud === 'function') {
+      window.FitCloud.syncOwnCloud(350);
     }
+  }
+
+  // ---------------- 0. FIX VERSIÓN EN CONSOLA LATERAL ----------------
+  function updateDrawerVersionLabel() {
+    const verEl = document.getElementById('fittracker-real-version');
+    if (verEl) {
+      verEl.textContent = `FitTracker ${CONTROLS_VERSION}`;
+    }
+  }
+
+  function hookVersionLabelSync() {
+    ['enterApp', 'adminSwitchViewingProfile', 'updateRoleAndDrawerUI', 'openConsoleDrawer'].forEach(fnName => {
+      const orig = window[fnName];
+      if (typeof orig !== 'function' || orig.__ftVerHooked) return;
+      window[fnName] = function () {
+        const res = orig.apply(this, arguments);
+        updateDrawerVersionLabel();
+        setTimeout(updateDrawerVersionLabel, 80);
+        return res;
+      };
+      window[fnName].__ftVerHooked = true;
+    });
   }
 
   // ---------------- 1. BLOQUEO FUERA DE "HOY" ----------------
@@ -301,14 +325,11 @@
     const items = getItemsForCurrentDay();
     if (fromIdx < 0 || fromIdx >= items.length || toIdx < 0 || toIdx >= items.length) return;
 
-    // Desplazamiento exacto: extrae de fromIdx e inserta en toIdx
-    // Ej: mover 1 -> 7 hace que 7 pase a 6, 6 a 5, ..., 2 a 1
     const [moved] = items.splice(fromIdx, 1);
     items.splice(toIdx, 0, moved);
 
     saveItemsForDay(dayInfo.templateId, items, onlyThisWeek);
 
-    // Mantiene la vista en el puesto actual (para hacer el nuevo ejercicio que ocupó ese lugar)
     if (typeof currentExerciseIdx !== 'undefined') {
       currentExerciseIdx = Math.max(0, Math.min(fromIdx, items.length - 1));
     }
@@ -450,7 +471,51 @@
       const el = origBuild.apply(this, arguments);
       if (!el || !item) return el;
 
-      // A) Si NO es hoy: banner de solo lectura + deshabilitar inputs y botón guardar
+      const exName = item.isSuperset
+        ? (item.title || 'Super Serie')
+        : (typeof getActiveExerciseName === 'function' ? getActiveExerciseName(item) : item.name);
+
+      // A) Redirigir el botón swapper original al modal completo de Guía Nippard (sin sumar ancho a la cabecera)
+      const swapBtn = el.querySelector('button[onclick^="toggleSwapper("]');
+      if (swapBtn && !item.isSuperset) {
+        swapBtn.setAttribute('onclick', `ftOpenFullNippardSwap('${escAttr(item.id)}', '${escAttr(exName)}')`);
+        swapBtn.title = 'Cambiar ejercicio (Guía Nippard completa)';
+      }
+
+      // B) Barra compacta debajo de la cabecera (evita aplastar el título del ejercicio en pantalla angosta)
+      if (!el.querySelector('[data-ft-controls-bar="1"]')) {
+        const bar = document.createElement('div');
+        bar.dataset.ftControlsBar = '1';
+        bar.className = 'flex flex-wrap items-center gap-1.5 mt-2.5 pt-2.5 border-t border-slate-800/70';
+
+        const swapPill = !item.isSuperset
+          ? `<button type="button" onclick="ftOpenFullNippardSwap('${escAttr(item.id)}', '${escAttr(exName)}')"
+               class="px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/30 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition">
+               <i class="ph ph-arrows-left-right text-xs"></i> Cambiar
+             </button>`
+          : '';
+
+        bar.innerHTML = `
+          ${swapPill}
+          <button type="button" onclick="ftOpenMoveModal('${escAttr(item.id)}')"
+            class="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition">
+            <i class="ph ph-arrows-down-up text-xs"></i> Mover
+          </button>
+          <button type="button" onclick="ftOpenRemoveModal('${escAttr(item.id)}', '${escAttr(exName)}')"
+            class="px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition">
+            <i class="ph ph-trash text-xs"></i> Sustraer
+          </button>
+        `;
+
+        const headerRow = swapBtn?.parentElement?.parentElement || el.firstElementChild;
+        if (headerRow && headerRow.parentNode) {
+          headerRow.insertAdjacentElement('afterend', bar);
+        } else {
+          el.prepend(bar);
+        }
+      }
+
+      // C) Si NO es hoy: banner de solo lectura + deshabilitar inputs y botón guardar
       if (!isTodaySelected()) {
         const banner = document.createElement('div');
         banner.className = 'mb-3 p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-between gap-2';
@@ -487,42 +552,6 @@
         });
       }
 
-      // B) Barra de acciones rápidas en la tarjeta: Mover + Sustraer + Swapper Nippard completo
-      const exName = item.isSuperset
-        ? (item.title || 'Super Serie')
-        : (typeof getActiveExerciseName === 'function' ? getActiveExerciseName(item) : item.name);
-
-      // Reemplaza el click del botón swapper existente por el modal completo de Nippard
-      const swapBtn = el.querySelector('button[onclick^="toggleSwapper("]');
-      if (swapBtn && !item.isSuperset) {
-        swapBtn.setAttribute('onclick', `ftOpenFullNippardSwap('${escAttr(item.id)}', '${escAttr(exName)}')`);
-        swapBtn.title = 'Cambiar ejercicio (Guía Nippard completa)';
-      }
-
-      // Inserta botones Mover y Sustraer junto al swapper (o en cabecera si es superserie)
-      const actionGroup = swapBtn?.parentElement || el.querySelector('.flex.items-center.gap-1\\.5, .flex.items-center.gap-2');
-      if (actionGroup && !actionGroup.querySelector('[data-ft-move-btn="1"]')) {
-        const moveBtn = document.createElement('button');
-        moveBtn.type = 'button';
-        moveBtn.dataset.ftMoveBtn = '1';
-        moveBtn.title = 'Mover orden del ejercicio';
-        moveBtn.setAttribute('onclick', `ftOpenMoveModal('${escAttr(item.id)}')`);
-        moveBtn.className = 'w-9 h-9 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 flex items-center justify-center shrink-0 active:scale-95 transition';
-        moveBtn.innerHTML = '<i class="ph ph-arrows-down-up text-base"></i>';
-        actionGroup.appendChild(moveBtn);
-      }
-
-      if (actionGroup && !actionGroup.querySelector('[data-ft-remove-any="1"]')) {
-        const remBtn = document.createElement('button');
-        remBtn.type = 'button';
-        remBtn.dataset.ftRemoveAny = '1';
-        remBtn.title = 'Sustraer ejercicio del día';
-        remBtn.setAttribute('onclick', `ftOpenRemoveModal('${escAttr(item.id)}', '${escAttr(exName)}')`);
-        remBtn.className = 'w-9 h-9 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 flex items-center justify-center shrink-0 active:scale-95 transition';
-        remBtn.innerHTML = '<i class="ph ph-trash text-base"></i>';
-        actionGroup.appendChild(remBtn);
-      }
-
       return el;
     };
 
@@ -532,6 +561,10 @@
   function init() {
     applyTodayGuards();
     hookCardBuilder();
+    hookVersionLabelSync();
+    updateDrawerVersionLabel();
+    setTimeout(updateDrawerVersionLabel, 350);
+    setTimeout(updateDrawerVersionLabel, 1200);
     console.log(`[FitTracker] Controls ${CONTROLS_VERSION} activos`);
   }
 
