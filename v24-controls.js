@@ -568,15 +568,49 @@
     `;
     document.body.appendChild(wrap);
   }
+// ---------------- 5. BLOQUEO DE AUTOFILL DE TARJETAS / PAGOS ----------------
+  function suppressPaymentAutofill(rootEl) {
+    if (!rootEl) return;
+    const stamp = Date.now().toString(36);
+    rootEl.querySelectorAll('input[type="number"]').forEach((inp, idx) => {
+      if (inp.dataset.ftNoAutofill === '1') return;
+      const isDecimal =
+        inp.getAttribute('inputmode') === 'decimal' ||
+        String(inp.getAttribute('step') || '').includes('.') ||
+        String(inp.getAttribute('placeholder') || '').toLowerCase().includes('kg');
 
+      inp.type = 'text';
+      inp.setAttribute('inputmode', isDecimal ? 'decimal' : 'numeric');
+      inp.setAttribute('autocomplete', 'off');
+      inp.setAttribute('autocorrect', 'off');
+      inp.setAttribute('autocapitalize', 'off');
+      inp.setAttribute('spellcheck', 'false');
+      inp.setAttribute('aria-autocomplete', 'none');
+      inp.setAttribute('data-form-type', 'other');
+      inp.setAttribute('data-lpignore', 'true');
+      inp.setAttribute('data-1p-ignore', 'true');
+      inp.setAttribute('data-bwignore', 'true');
+      inp.setAttribute('name', `ft_gym_${stamp}_${idx}`);
+      inp.dataset.ftNoAutofill = '1';
+
+      // Mantiene solo números (y convierte coma decimal a punto antes de guardar)
+      inp.addEventListener('input', () => {
+        const cleaned = isDecimal
+          ? inp.value.replace(',', '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
+          : inp.value.replace(/[^0-9]/g, '');
+        if (cleaned !== inp.value) inp.value = cleaned;
+      }, true);
+    });
+  }
   // ---------------- DECORADOR DE TARJETA DE EJERCICIO ----------------
   function hookCardBuilder() {
     const origBuild = window.buildExerciseCardElement;
     if (typeof origBuild !== 'function' || origBuild.__ftControlsHooked) return;
 
     window.buildExerciseCardElement = function (item) {
-      const el = origBuild.apply(this, arguments);
-      if (!el || !item) return el;
+  const el = origBuild.apply(this, arguments);
+  if (!el || !item) return el;
+  suppressPaymentAutofill(el);
 
       const exName = item.isSuperset
         ? (item.title || 'Super Serie')
