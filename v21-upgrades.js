@@ -17,74 +17,84 @@
   const UPGRADE_VERSION = 'v2.2.2';
 
   // ===================================================================
-  // 0. CONSTANTES: ZONAS, TÉCNICAS, ALIAS UNIFICADOS Y UNILATERALES
-  // ===================================================================
-  const BODY_ZONES = {
-    'Brazos': ['Bíceps', 'Tríceps', 'Hombros', 'Antebrazo', 'Agarre y Core'],
-    'Torso': ['Pectoral', 'Espalda', 'Abdominales'],
-    'Piernas': ['Cuádriceps', 'Isquiosurales', 'Glúteos', 'Abductores', 'Aductores', 'Gemelos']
-  };
+// 0. ALIAS UNIFICADOS (TITLE CASE ESTÁNDAR) Y UNILATERALES
+// ===================================================================
+const EXERCISE_NAME_ALIASES = {
+  // Espalda y remos
+  'remo con apoyo en pecho': 'Remo en T',
+  'remo en t con apoyo al pecho': 'Remo en T',
+  'remo en polea baja': 'Remo en Polea Baja Apoyado',
+  'remo en polea baja apoyado': 'Remo en Polea Baja Apoyado',
+  'remo unilateral en polea (iliac row)': 'Remo Unilateral en Polea (Iliac Row)',
+  'dominadas lastradas / jalon pesado': 'Dominadas / Jalón al Pecho',
+  'dominadas / jalon al pecho': 'Dominadas / Jalón al Pecho',
 
-  // Estándar de nombres (sesión de Álvaro) -> conserva intactos los registros previos de Ariel
-  const EXERCISE_NAME_ALIASES = {
-    'remo con apoyo en pecho': 'Remo en T',
-    'remo en t con apoyo al pecho': 'Remo en T',
-    'sentadilla barra baja / prensa pesada': 'Sentadilla con barra',
-    'dominadas lastradas / jalon pesado': 'Dominadas / Jalón al pecho',
-    'prensa de piernas / bulgara': 'Prensa con Pies Arriba',
-    'crunches abdominales': 'Crunches en Máquina',
-    'curl de isquios acostado': 'Curl de Isquios Sentado'
-  };
+  // Piernas y glúteos
+  'sentadilla barra baja / prensa pesada': 'Sentadilla con Barra',
+  'sentadilla con barra': 'Sentadilla con Barra',
+  'prensa de piernas / bulgara': 'Prensa con Pies Arriba',
+  'prensa pesada': 'Prensa con Pies Arriba',
+  'curl de isquios acostado': 'Curl de Isquios Sentado',
+  'curl de isquios sentado': 'Curl de Isquios Sentado',
+  'peso muerto rumano (rdl)': 'Peso Muerto Rumano (RDL)',
+  'sentadilla bulgara (enfoque gluteo)': 'Sentadilla Búlgara (Enfoque Glúteo)',
+  'zancadas caminando (lunges)': 'Zancadas Caminando (Lunges)',
+  'patada de gluteo en polea': 'Patada de Glúteo en Polea',
+  'abduccion de cadera en polea': 'Abducción de Cadera en Polea',
+  'abduccion en polea con tobillera': 'Abducción en Polea con Tobillera',
+  'aduccion de cadera en polea': 'Aducción de Cadera en Polea',
+  'aduccion en polea / copenhagen plank': 'Aducción en Polea / Copenhagen Plank',
 
-  const FT_TECHS = {
-    normal: { id: 'normal', label: 'Normal', short: '', badge: '', cls: '', beyondFailure: false, exclude1RM: false },
-    lp: { id: 'lp', label: 'Parciales largas', short: 'LP', badge: 'Parciales', cls: 'bg-purple-500/20 text-purple-300 border-purple-400/40', beyondFailure: true, exclude1RM: true },
-    ds: { id: 'ds', label: 'Drop Set', short: 'DS', badge: 'Drop Set', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/40', beyondFailure: true, exclude1RM: true },
-    myo: { id: 'myo', label: 'Myo-Reps', short: 'MYO', badge: 'Myo-Reps', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40', beyondFailure: true, exclude1RM: true },
-    ecc: { id: 'ecc', label: 'Excéntrica lenta', short: 'ECC', badge: 'Excéntrica', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40', beyondFailure: false, exclude1RM: false }
-  };
+  // Gemelos (estandarizado a plural "Elevaciones")
+  'elevacion gemelos sentado': 'Elevaciones de Gemelos Sentado',
+  'elevaciones de gemelos sentado': 'Elevaciones de Gemelos Sentado',
+  'elevaciones de gemelos de pie': 'Elevaciones de Gemelos de Pie',
+  'elevaciones de gemelos en prensa': 'Elevaciones de Gemelos en Prensa',
+  'elevaciones de gemelos a una pierna': 'Elevaciones de Gemelos a Una Pierna',
 
-  function normalizeTechId(id) {
-    if (id === 'partials') return 'lp';
-    if (id === 'dropset') return 'ds';
-    if (id === 'eccentric') return 'ecc';
-    return FT_TECHS[id] ? id : 'normal';
-  }
+  // Pectoral, hombros y brazos
+  'press de pecho en maquina': 'Press de Pecho en Máquina',
+  'press inclinado en multipower (smith)': 'Press Inclinado en Multipower (Smith)',
+  'press de hombros con mancuernas sentado': 'Press de Hombros con Mancuernas Sentado',
+  'curl de biceps inclinado': 'Curl de Bíceps Inclinado',
+  'extension triceps en polea': 'Extensión de Tríceps en Polea',
+  'extension de triceps en polea': 'Extensión de Tríceps en Polea',
+  'extension katana en polea': 'Extensión Katana en Polea',
 
-  const UNILATERAL_EXERCISES = new Set([
-    'press inclinado con mancuernas',
-    'press plano con mancuernas',
-    'cruce de poleas sentado',
-    'remo unilateral en polea (iliac row)',
-    'remo con mancuerna a una mano',
-    'elevaciones laterales',
-    'elevaciones laterales en polea',
-    'elevaciones posteriores en polea',
-    'press de hombros con mancuernas sentado',
-    'curl martillo',
-    'curl de biceps inclinado',
-    'curl bayesiano en polea',
-    'curl concentrado',
-    'extension katana en polea',
-    'sentadilla bulgara (enfoque gluteo)',
-    'zancadas caminando (lunges)',
-    'patada de gluteo en polea',
-    'step-ups altos con mancuerna',
-    'abduccion de cadera en polea',
-    'abduccion en polea con tobillera',
-    'aduccion de cadera en polea',
-    'aduccion en polea / copenhagen plank',
-    'plancha copenhagen',
-    'elevaciones de gemelos a una pierna',
-    'paseo de la maleta (unilateral)'
-  ]);
+  // Core y antebrazo
+  'crunches abdominales': 'Crunches en Máquina',
+  'elevaciones de piernas colgado': 'Elevaciones de Piernas Colgado',
+  'elevaciones de rodillas en silla romana': 'Elevaciones de Rodillas en Silla Romana',
+  'paseo de la maleta (unilateral)': 'Paseo de la Maleta (Unilateral)'
+};
 
-  let ftSelectedWeekId = null;
-  let ftWeeklyTemplateItems = {};
-  let ftUnilateralPrefs = {};
-  let ftOpenTechRows = {};
-  let ftZoneChartInstance = null;
-
+const UNILATERAL_EXERCISES = new Set([
+  'press inclinado con mancuernas',
+  'press plano con mancuernas',
+  'cruce de poleas sentado',
+  'remo unilateral en polea (iliac row)',
+  'remo con mancuerna a una mano',
+  'elevaciones laterales',
+  'elevaciones laterales en polea',
+  'elevaciones posteriores en polea',
+  'press de hombros con mancuernas sentado',
+  'curl martillo',
+  'curl de biceps inclinado',
+  'curl bayesiano en polea',
+  'curl concentrado',
+  'extension katana en polea',
+  'sentadilla bulgara (enfoque gluteo)',
+  'zancadas caminando (lunges)',
+  'patada de gluteo en polea',
+  'step-ups altos con mancuerna',
+  'abduccion de cadera en polea',
+  'abduccion en polea con tobillera',
+  'aduccion de cadera en polea',
+  'aduccion en polea / copenhagen plank',
+  'plancha copenhagen',
+  'elevaciones de gemelos a una pierna',
+  'paseo de la maleta (unilateral)'
+]);
   // ===================================================================
   // 1. HELPERS SEGUROS, CANONICALIZACIÓN Y MOTOR DE FECHAS 100% LOCAL
   // ===================================================================
@@ -239,117 +249,110 @@
   window.canonicalExerciseName = canonicalName;
   window.sameExerciseName = sameExercise;
 
-  // ===================================================================
-  // 2. UNIFICACIÓN DE NOMBRES (ESTÁNDAR ÁLVARO) + UNILATERAL + VOLUMEN
-  // ===================================================================
-  function unifyExerciseCatalogAndRoutines() {
-    if (typeof nippardExerciseDB !== 'undefined') {
-      if (!nippardExerciseDB['Antebrazo']) {
-        nippardExerciseDB['Antebrazo'] = [
-          { name: 'Curl de Muñeca en Polea / Barra', tier: 'S', cue: 'Flexión completa de muñeca controlando el estiramiento en los dedos' },
-          { name: 'Curl Inverso con Barra EZ', tier: 'A', cue: 'Enfoque directo en braquiorradial y extensores del antebrazo' }
-        ];
+ // ===================================================================
+// 2. UNIFICACIÓN GLOBAL (CATÁLOGO + RUTINAS + DESCANSO SNC)
+// ===================================================================
+function unifyExerciseCatalogAndRoutines() {
+  // 1. Limpiar y unificar nippardExerciseDB (sin duplicados)
+  if (typeof nippardExerciseDB !== 'undefined') {
+    if (!nippardExerciseDB['Antebrazo']) {
+      nippardExerciseDB['Antebrazo'] = [
+        { name: 'Curl de Muñeca en Polea / Barra', tier: 'S', cue: 'Flexión completa de muñeca controlando el estiramiento en los dedos' },
+        { name: 'Curl Inverso con Barra EZ', tier: 'A', cue: 'Enfoque directo en braquiorradial y extensores del antebrazo' }
+      ];
+    }
+    Object.keys(nippardExerciseDB).forEach(muscle => {
+      const seen = new Set();
+      const cleaned = [];
+      (nippardExerciseDB[muscle] || []).forEach(entry => {
+        const canon = canonicalName(entry.name);
+        const key = norm(canon);
+        if (seen.has(key)) return;
+        seen.add(key);
+        cleaned.push({ ...entry, name: canon });
+      });
+      nippardExerciseDB[muscle] = cleaned;
+    });
+  }
+
+  // 2. Normalizar routineData y BASE_ROUTINES (Álvaro y Ariel)
+  const normalizeItemsList = (items = []) => {
+    items.forEach(item => {
+      if (item.isSuperset && Array.isArray(item.subExercises)) {
+        item.subExercises.forEach(sub => {
+          if (sub.name) sub.name = canonicalName(sub.name);
+        });
+      } else if (item.name) {
+        item.name = canonicalName(item.name);
       }
-      Object.keys(nippardExerciseDB).forEach(muscle => {
-        const seen = new Set();
-        const cleaned = [];
-        (nippardExerciseDB[muscle] || []).forEach(entry => {
-          const canon = canonicalName(entry.name);
-          const key = norm(canon);
-          if (seen.has(key)) return;
-          seen.add(key);
-          cleaned.push({ ...entry, name: canon });
-        });
-        nippardExerciseDB[muscle] = cleaned;
-      });
-    }
-
-    if (typeof BASE_ROUTINES !== 'undefined' && Array.isArray(BASE_ROUTINES.ariel)) {
-      BASE_ROUTINES.ariel.forEach(tpl => {
-        (tpl.items || []).forEach(it => {
-          if (it.isSuperset && Array.isArray(it.subExercises)) {
-            it.subExercises.forEach(sub => {
-              if (sub.name) sub.name = canonicalName(sub.name);
-            });
-          } else if (it.name) {
-            it.name = canonicalName(it.name);
-          }
-        });
-      });
-    }
-  }
-
-  const origGetActiveExerciseName = window.getActiveExerciseName;
-  if (typeof origGetActiveExerciseName === 'function') {
-    window.getActiveExerciseName = function (slot) {
-      return canonicalName(origGetActiveExerciseName.apply(this, arguments));
-    };
-  }
-
-  window.findTodayLogForSlot = function (slotId, exerciseName, dateStr) {
-    const targetDate = dateStr || getSelectedDateStr();
-    const logs = typeof trainingLogs !== 'undefined' ? trainingLogs : [];
-    const bySlot = logs.find(l => l.date === targetDate && l.slotId === slotId && sameExercise(l.exercise, exerciseName));
-    if (bySlot) return bySlot;
-    return logs.find(l => l.date === targetDate && (!l.slotId || l.slotId === slotId) && sameExercise(l.exercise, exerciseName)) || null;
+    });
   };
 
-  function loadUpgradeProfileState(pid) {
-    ftWeeklyTemplateItems = readLS(pKey(pid, 'weeklyTemplateItems'), {});
-    ftUnilateralPrefs = readLS(pKey(pid, 'unilateralPrefs'), {});
-    ftOpenTechRows = {};
+  if (typeof routineData !== 'undefined' && Array.isArray(routineData)) {
+    routineData.forEach(day => normalizeItemsList(day.items));
   }
-  window.reloadUpgradeProfileState = loadUpgradeProfileState;
 
-  function isUnilateralExercise(exerciseName) {
-    const key = norm(canonicalName(exerciseName));
-    if (typeof ftUnilateralPrefs[key] === 'boolean') return ftUnilateralPrefs[key];
-    if (UNILATERAL_EXERCISES.has(key)) return true;
-    return key.includes('unilateral') || key.includes('una mano') || key.includes('una pierna') || key.includes('bulgara');
+  if (typeof BASE_ROUTINES !== 'undefined' && BASE_ROUTINES) {
+    Object.keys(BASE_ROUTINES).forEach(pid => {
+      (BASE_ROUTINES[pid] || []).forEach(day => normalizeItemsList(day.items));
+    });
   }
-  window.isUnilateralExercise = isUnilateralExercise;
 
-  window.ftToggleUnilateral = function (slotKey, exerciseName) {
-    const pid = getViewingPid();
-    const canon = canonicalName(exerciseName);
-    const normEx = norm(canon);
-    const next = !isUnilateralExercise(canon);
-    ftUnilateralPrefs[normEx] = next;
-    writeLS(pKey(pid, 'unilateralPrefs'), ftUnilateralPrefs);
-    if (typeof activeExerciseInputs !== 'undefined' && Array.isArray(activeExerciseInputs[slotKey])) {
-      activeExerciseInputs[slotKey].forEach(s => {
-        s.unilateral = next;
-        if (next) {
-          const base = s.reps !== '' && s.reps !== undefined ? s.reps : '';
-          if (s.repsR === '' || s.repsR === undefined) s.repsR = base;
-          if (s.repsL === '' || s.repsL === undefined) s.repsL = base;
-        } else {
-          if (s.reps === '' || s.reps === undefined) {
-            s.reps = s.repsR || s.repsL || '';
-          }
-        }
-      });
-    }
-    syncCloudAfterChange({ affectsAriel: isAdmin() && pid === 'ariel' });
-    if (typeof rerenderCurrentDay === 'function') rerenderCurrentDay();
-    notify(next ? `${canon}: modo Der. / Izq. activado` : `${canon}: modo bilateral`);
+  // 3. Re-sincronizar reglas de descanso SNC y compuestos pesados con los nombres canónicos
+  window.isHeavyBarbellCompound = function (exerciseName) {
+    const t = norm(canonicalName(exerciseName));
+    return [
+      'sentadilla con barra',
+      'sentadilla sumo',
+      'peso muerto',
+      'rdl',
+      'press de banca',
+      'press militar',
+      'remo con barra',
+      'buenos dias'
+    ].some(k => t.includes(k));
   };
 
-  function calcSetVolume(set) {
-    const w = parseFloat(set?.weight) || 0;
-    if (set?.unilateral) {
-      const totalReps =
-        (parseInt(set.repsR, 10) || 0) +
-        (parseInt(set.repsL, 10) || 0) +
-        (parseInt(set.myoRepsR, 10) || 0) +
-        (parseInt(set.myoRepsL, 10) || 0);
-      return w > 0 ? w * totalReps : totalReps;
+  window.getRestProfile = function (exerciseName) {
+    const t = norm(canonicalName(exerciseName));
+    if ([
+      'sentadilla con barra',
+      'peso muerto',
+      'rdl',
+      'buenos dias',
+      'sentadilla sumo',
+      'prensa con pies arriba'
+    ].some(k => t.includes(k))) {
+      return { seconds: 240, label: '4m', desc: 'Compuesto pesado inferior' };
     }
-    const totalReps = (parseInt(set?.reps, 10) || 0) + (parseInt(set?.myoReps, 10) || 0);
-    return w > 0 ? w * totalReps : totalReps;
-  }
-  window.getSetVolume = calcSetVolume;
-
+    if ([
+      'press de banca',
+      'press inclinado',
+      'press militar',
+      'dominadas / jalon al pecho',
+      'remo con barra',
+      'hip thrust',
+      'prensa',
+      'bulgara',
+      'sentadilla hack',
+      'sentadilla pendular'
+    ].some(k => t.includes(k))) {
+      return { seconds: 180, label: '3m', desc: 'Compuesto pesado' };
+    }
+    if ([
+      'remo',
+      'jalon',
+      'press de pecho',
+      'press de hombros',
+      'fondos',
+      'zancadas',
+      'step-up'
+    ].some(k => t.includes(k))) {
+      return { seconds: 120, label: '2m', desc: 'Compuesto máquina / ligero' };
+    }
+    return { seconds: 90, label: '90s', desc: 'Aislamiento / Core' };
+  };
+}
   // ===================================================================
   // 3. INYECCIÓN DE UI (SEMANAS, POR ZONA, MODAL + EJERCICIO, SIN SWIPE)
   // ===================================================================
