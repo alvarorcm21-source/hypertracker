@@ -7,6 +7,7 @@ const CORE_ASSETS = [
   './v21-upgrades.js',
   './v24-controls.js',
   './copilot.js',
+  './v25-extras.js',
   './icon-192x192.png',
   './icon-512x512.png',
   './apple-touch-icon.png',
