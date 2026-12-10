@@ -1,10 +1,4 @@
-/* ===================================================================
-   FitTracker v2.3.3 - Service Worker (Network-First + No-Cache)
-   Incluye bloque2-alvaro-config.js y fuerza descarga fresca desde
-   GitHub Pages evitando caché HTTP pegada.
-=================================================================== */
-
-const CACHE_NAME = 'fittracker-v2.4.0';
+const CACHE_NAME = 'fittracker-v2.4.1';
 
 const CORE_ASSETS = [
   './',
