@@ -1550,9 +1550,17 @@ function unifyExerciseCatalogAndRoutines() {
   const origBuildCard = window.buildExerciseCardElement;
   if (typeof origBuildCard === 'function') {
     window.buildExerciseCardElement = function (item) {
-      const el = origBuildCard.apply(this, arguments);
-      if (!el || !item) return el;
+        const el = origBuildCard.apply(this, arguments);
+         if (!el || !item) return el;
 
+    if (!item.isSuperset) {
+      const exName = typeof getActiveExerciseName === 'function' ? getActiveExerciseName(item) : item.name;
+      const titleEl = el.querySelector('h3');
+      if (titleEl && exName) {
+        titleEl.classList.remove('capitalize');
+        titleEl.textContent = canonicalName(exName);
+      }
+    }
       if (item.isExtra) {
         const actionGroup = el.querySelector('button[onclick^="toggleSwapper("]')?.parentElement;
         if (actionGroup && !actionGroup.querySelector('[data-ft-remove-extra="1"]')) {
