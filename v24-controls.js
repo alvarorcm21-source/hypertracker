@@ -1,15 +1,16 @@
 /* =====================================================================
-   FITTRACKER CONTROLS — v2.4.1
+   FITTRACKER CONTROLS — v2.4.2
    1. Bloqueo de registro en fechas distintas a "Hoy"
    2. Swapper completo con toda la Guía Nippard (todos los músculos)
    3. Sustraer cualquier ejercicio del día (semanal o permanente)
    4. Mover ejercicios a cualquier puesto con desplazamiento en cadena
-   5. Fix etiqueta de versión en consola + barra compacta sin aplastar títulos
+   5. Fix: resolución real de templateId + lectura fresca inmediata
+      al sustraer, mover o agregar ejercicios
 ===================================================================== */
 (function () {
   'use strict';
 
-  const CONTROLS_VERSION = 'v2.4.1';
+  const CONTROLS_VERSION = 'v2.4.2';
 
   // ---------------- HELPERS SEGUROS ----------------
   function escHtml(str) {
@@ -69,19 +70,50 @@
     return d && m ? `${d}/${m}/${y}` : ymd;
   }
 
+  function pKey(pid, suffix) {
+    return typeof profileKey === 'function' ? profileKey(pid, suffix) : `fittracker::${pid}::${suffix}`;
+  }
+
+  function readLS(key, fallback) {
+    if (typeof safeRead === 'function') return safeRead(key, fallback);
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeLS(key, val) {
+    if (typeof safeWrite === 'function') safeWrite(key, val);
+    else localStorage.setItem(key, JSON.stringify(val));
+  }
+
+  // Resolución tolerante del día activo (evita retornos nulos por distinta estructura)
   function getCurrentDayInfo() {
     if (typeof window.getCurrentDayResolved === 'function') {
       const res = window.getCurrentDayResolved();
-      if (res && res.dayInfo) return res.dayInfo;
+      if (res) {
+        if (res.dayInfo && (res.dayInfo.templateId || Array.isArray(res.dayInfo.items))) return res.dayInfo;
+        if (res.day && (res.day.templateId || Array.isArray(res.day.items))) return res.day;
+        if (res.templateId || Array.isArray(res.items)) return res;
+      }
+    }
+    if (typeof window.resolveWeekSchedule === 'function' && typeof activeDayIndex !== 'undefined') {
+      const sched = window.resolveWeekSchedule(getPid());
+      const days = Array.isArray(sched) ? sched : (Array.isArray(sched?.days) ? sched.days : []);
+      const found = days.find(d => d && d.dayIndex === activeDayIndex);
+      if (found) return found;
     }
     return null;
   }
 
   function getItemsForCurrentDay() {
     const dayInfo = getCurrentDayInfo();
-    if (!dayInfo || !dayInfo.templateId) return [];
-    if (typeof window.getDayItemsByTemplate === 'function') {
-      return window.getDayItemsByTemplate(getPid(), dayInfo.templateId).map(it => ({ ...it }));
+    if (!dayInfo) return [];
+    if (dayInfo.templateId && typeof window.getDayItemsByTemplate === 'function') {
+      const list = window.getDayItemsByTemplate(getPid(), dayInfo.templateId);
+      if (Array.isArray(list)) return list.map(it => ({ ...it }));
     }
     return Array.isArray(dayInfo.items) ? dayInfo.items.map(it => ({ ...it })) : [];
   }
@@ -91,24 +123,29 @@
     const weekId = getWeek();
 
     if (onlyThisWeek) {
-      const key = typeof profileKey === 'function' ? profileKey(pid, 'weeklyTemplateItems') : `ft_${pid}_weeklyTemplateItems`;
-      const store = typeof safeRead === 'function' ? safeRead(key, {}) : JSON.parse(localStorage.getItem(key) || '{}');
+      const key = pKey(pid, 'weeklyTemplateItems');
+      const store = readLS(key, {});
       if (!store[weekId]) store[weekId] = {};
       store[weekId][templateId] = newItems;
-      if (typeof safeWrite === 'function') safeWrite(key, store);
-      else localStorage.setItem(key, JSON.stringify(store));
+      writeLS(key, store);
       if (typeof weeklyTemplateItems !== 'undefined') {
         if (!weeklyTemplateItems[weekId]) weeklyTemplateItems[weekId] = {};
         weeklyTemplateItems[weekId][templateId] = newItems;
       }
     } else {
-      const key = typeof profileKey === 'function' ? profileKey(pid, 'templateItems') : `ft_${pid}_templateItems`;
-      const store = typeof safeRead === 'function' ? safeRead(key, {}) : JSON.parse(localStorage.getItem(key) || '{}');
+      const key = pKey(pid, 'templateItems');
+      const store = readLS(key, {});
       store[templateId] = newItems;
-      if (typeof safeWrite === 'function') safeWrite(key, store);
-      else localStorage.setItem(key, JSON.stringify(store));
+      writeLS(key, store);
       if (typeof customTemplateItems !== 'undefined') {
         customTemplateItems[templateId] = newItems;
+      }
+      // Limpia también una eventual copia semanal para que el cambio permanente se vea al instante
+      const wKey = pKey(pid, 'weeklyTemplateItems');
+      const wStore = readLS(wKey, {});
+      if (wStore[weekId] && wStore[weekId][templateId]) {
+        delete wStore[weekId][templateId];
+        writeLS(wKey, wStore);
       }
     }
 
@@ -119,10 +156,63 @@
     }
   }
 
+  function refreshWorkoutUI() {
+    if (typeof window.renderDaySelector === 'function') window.renderDaySelector();
+    if (typeof window.rerenderCurrentDay === 'function') window.rerenderCurrentDay();
+  }
+
+  // ---------------- HOOK LECTURA FRESCA DE PLANTILLAS ----------------
+  function hookTemplateStorageSync() {
+    const origGet = window.getDayItemsByTemplate;
+    if (typeof origGet === 'function' && !origGet.__ftFreshReadHooked) {
+      window.getDayItemsByTemplate = function (pid, templateId) {
+        const usePid = pid || getPid();
+        const weekId = getWeek();
+
+        // 1. Prioridad: override semanal recién guardado en localStorage
+        const wStore = readLS(pKey(usePid, 'weeklyTemplateItems'), {});
+        if (wStore[weekId] && Array.isArray(wStore[weekId][templateId])) {
+          return wStore[weekId][templateId];
+        }
+
+        // 2. Prioridad: plantilla personalizada permanente en localStorage
+        const pStore = readLS(pKey(usePid, 'templateItems'), {});
+        if (Array.isArray(pStore[templateId])) {
+          return pStore[templateId];
+        }
+
+        return origGet.apply(this, arguments);
+      };
+      window.getDayItemsByTemplate.__ftFreshReadHooked = true;
+    }
+
+    // Limpiar también cambios semanales al pulsar "Restaurar día"
+    const origReset = window.resetDayLayout;
+    if (typeof origReset === 'function' && !origReset.__ftResetWeekHooked) {
+      window.resetDayLayout = function () {
+        const dayInfo = getCurrentDayInfo();
+        if (dayInfo && dayInfo.templateId) {
+          const pid = getPid();
+          const weekId = getWeek();
+          const wKey = pKey(pid, 'weeklyTemplateItems');
+          const wStore = readLS(wKey, {});
+          if (wStore[weekId] && wStore[weekId][dayInfo.templateId]) {
+            delete wStore[weekId][dayInfo.templateId];
+            writeLS(wKey, wStore);
+          }
+        }
+        const res = origReset.apply(this, arguments);
+        refreshWorkoutUI();
+        return res;
+      };
+      window.resetDayLayout.__ftResetWeekHooked = true;
+    }
+  }
+
   // ---------------- 0. FIX VERSIÓN EN CONSOLA LATERAL ----------------
   function updateDrawerVersionLabel() {
     const verEl = document.getElementById('fittracker-real-version');
-    if (verEl) {
+    if (verEl && !verEl.textContent.includes('Copiloto')) {
       verEl.textContent = `FitTracker ${CONTROLS_VERSION}`;
     }
   }
@@ -248,7 +338,11 @@
     const slotId = modal.dataset.slotId;
     const onlyThisWeek = weekCheck ? weekCheck.checked : true;
     const dayInfo = getCurrentDayInfo();
-    if (!dayInfo || !dayInfo.templateId) return;
+    if (!dayInfo || !dayInfo.templateId) {
+      notify('No se pudo identificar la plantilla de este día', true);
+      window.ftCloseModal('ft-remove-modal');
+      return;
+    }
 
     const items = getItemsForCurrentDay();
     if (items.length <= 1) {
@@ -256,7 +350,13 @@
       return;
     }
 
-    const filtered = items.filter(it => it.id !== slotId);
+    const filtered = items.filter(it => String(it.id) !== String(slotId));
+    if (filtered.length === items.length) {
+      notify('No se encontró ese ejercicio en la lista actual', true);
+      window.ftCloseModal('ft-remove-modal');
+      return;
+    }
+
     saveItemsForDay(dayInfo.templateId, filtered, onlyThisWeek);
 
     if (typeof currentExerciseIdx !== 'undefined') {
@@ -264,7 +364,7 @@
     }
 
     window.ftCloseModal('ft-remove-modal');
-    if (typeof window.rerenderCurrentDay === 'function') window.rerenderCurrentDay();
+    refreshWorkoutUI();
     notify(`Ejercicio sustraído${onlyThisWeek ? ' (solo esta semana)' : ' (permanente)'}`);
   };
 
@@ -279,8 +379,11 @@
     if (!modal || !selectEl) return;
 
     const items = getItemsForCurrentDay();
-    const fromIdx = items.findIndex(it => it.id === slotId);
-    if (fromIdx === -1) return;
+    const fromIdx = items.findIndex(it => String(it.id) === String(slotId));
+    if (fromIdx === -1) {
+      notify('No se pudo ubicar este ejercicio para moverlo', true);
+      return;
+    }
 
     const currentItem = items[fromIdx];
     const currentLabel = currentItem.isSuperset
@@ -320,7 +423,11 @@
     }
 
     const dayInfo = getCurrentDayInfo();
-    if (!dayInfo || !dayInfo.templateId) return;
+    if (!dayInfo || !dayInfo.templateId) {
+      notify('No se pudo identificar la plantilla de este día', true);
+      window.ftCloseModal('ft-move-modal');
+      return;
+    }
 
     const items = getItemsForCurrentDay();
     if (fromIdx < 0 || fromIdx >= items.length || toIdx < 0 || toIdx >= items.length) return;
@@ -339,7 +446,7 @@
       : (typeof getActiveExerciseName === 'function' ? getActiveExerciseName(moved) : moved.name);
 
     window.ftCloseModal('ft-move-modal');
-    if (typeof window.rerenderCurrentDay === 'function') window.rerenderCurrentDay();
+    refreshWorkoutUI();
     notify(`${movedName} movido al puesto #${toIdx + 1}${onlyThisWeek ? ' (esta semana)' : ''}`);
   };
 
@@ -475,14 +582,12 @@
         ? (item.title || 'Super Serie')
         : (typeof getActiveExerciseName === 'function' ? getActiveExerciseName(item) : item.name);
 
-      // A) Redirigir el botón swapper original al modal completo de Guía Nippard (sin sumar ancho a la cabecera)
       const swapBtn = el.querySelector('button[onclick^="toggleSwapper("]');
       if (swapBtn && !item.isSuperset) {
         swapBtn.setAttribute('onclick', `ftOpenFullNippardSwap('${escAttr(item.id)}', '${escAttr(exName)}')`);
         swapBtn.title = 'Cambiar ejercicio (Guía Nippard completa)';
       }
 
-      // B) Barra compacta debajo de la cabecera (evita aplastar el título del ejercicio en pantalla angosta)
       if (!el.querySelector('[data-ft-controls-bar="1"]')) {
         const bar = document.createElement('div');
         bar.dataset.ftControlsBar = '1';
@@ -515,7 +620,6 @@
         }
       }
 
-      // C) Si NO es hoy: banner de solo lectura + deshabilitar inputs y botón guardar
       if (!isTodaySelected()) {
         const banner = document.createElement('div');
         banner.className = 'mb-3 p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-between gap-2';
@@ -559,12 +663,11 @@
   }
 
   function init() {
+    hookTemplateStorageSync();
     applyTodayGuards();
     hookCardBuilder();
     hookVersionLabelSync();
     updateDrawerVersionLabel();
-    setTimeout(updateDrawerVersionLabel, 350);
-    setTimeout(updateDrawerVersionLabel, 1200);
     console.log(`[FitTracker] Controls ${CONTROLS_VERSION} activos`);
   }
 
