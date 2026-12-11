@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fittracker-v2.7.3';
+const CACHE_NAME = 'fittracker-v2.9.1';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,8 @@ const CORE_ASSETS = [
   './v25-extras.js',
   './v26-auth.js',
   './v27-progress360.js',
+  './v28-wizard.js',
+  './v29-groups.js',
   './icon-192x192.png',
   './icon-512x512.png',
   './apple-touch-icon.png',

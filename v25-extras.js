@@ -1,17 +1,16 @@
 /* =====================================================================
-   FITTRACKER EXTRAS — v2.5.6
-   Módulo independiente (no modifica nombres ni rutinas base):
+   FITTRACKER EXTRAS — v2.5.7
    1. Paleta visual: Ámbar en ejercicios + Verde neón suave en calentamientos
    2. Candado automático en ejercicios completados hoy + botón Desbloquear
    3. Navegación inteligente (< / >) que salta ejercicios ya completados
    4. Selector opcional de calentamientos con checklist por sesión
-   5. Escudo global anti-autocompletado de tarjetas en TODOS los módulos
+   5. Escudo global anti-autocompletado (tarjetas + gestor de contraseñas)
 ===================================================================== */
 (function () {
   'use strict';
 
-  const EXTRAS_VERSION = 'v2.5.6';
-  const unlockedTodayMap = {}; // { "YYYY-MM-DD::pid::slotId": true }
+  const EXTRAS_VERSION = 'v2.5.7';
+  const unlockedTodayMap = {};
   let autofillSeq = 0;
 
   // ---------------- CATÁLOGO DE CALENTAMIENTOS OPCIONALES ----------------
@@ -163,20 +162,17 @@
     if (typeof window.rerenderCurrentDay === 'function') window.rerenderCurrentDay();
   };
 
-  // ---------------- 1. PALETA VISUAL (ÁMBAR + VERDE NEÓN SUAVE) ----------------
+  // ---------------- 1. PALETA VISUAL ----------------
   function injectExtrasTheme() {
     if (document.getElementById('ft-extras-color-theme')) return;
     const style = document.createElement('style');
     style.id = 'ft-extras-color-theme';
     style.textContent = `
-      /* Tarjetas de ejercicios: Ámbar / Naranjo acoplado al modo oscuro */
       #exercises-list .ft-card-amber {
         background: linear-gradient(145deg, rgba(245, 158, 11, 0.13) 0%, rgba(19, 28, 46, 0.96) 45%, rgba(15, 23, 42, 0.98) 100%) !important;
         border-color: rgba(245, 158, 11, 0.42) !important;
         box-shadow: 0 10px 28px -12px rgba(245, 158, 11, 0.22);
       }
-
-      /* Panel de calentamiento: Verde neón suave */
       .ft-card-neon-green {
         background: linear-gradient(145deg, rgba(16, 185, 129, 0.16) 0%, rgba(19, 28, 46, 0.96) 48%, rgba(15, 23, 42, 0.98) 100%) !important;
         border-color: rgba(52, 211, 153, 0.48) !important;
@@ -203,9 +199,7 @@
   function writeWarmupState(state) {
     try {
       localStorage.setItem(warmupStorageKey(), JSON.stringify(state));
-    } catch {
-      // ignore storage errors
-    }
+    } catch {}
   }
 
   window.ftSelectWarmupProtocol = function (protocolId) {
@@ -267,23 +261,23 @@
     const stepsHTML = hasActive && !state.collapsed
       ? `
         <div class="mt-3 pt-3 border-t border-emerald-500/25 space-y-2">
-          ${proto.subtitle ? `<p class="text-[11px] text-emerald-200/80">${escHtml(proto.subtitle)}</p>` : ''}
+          ${proto.subtitle ? `<p class="text-[11px] text-emerald-200/80">\${escHtml(proto.subtitle)}</p>` : ''}
           <div class="space-y-1.5">
             ${proto.steps.map((txt, idx) => {
               const checked = Boolean(state.checks?.[idx]);
               return `
-                <button type="button" onclick="ftToggleWarmupStep(${idx})"
-                  class="w-full text-left flex items-start gap-2.5 p-2 rounded-xl border transition active:scale-[0.99] ${
+                <button type="button" onclick="ftToggleWarmupStep(\${idx})"
+                  class="w-full text-left flex items-start gap-2.5 p-2 rounded-xl border transition active:scale-[0.99] \${
                     checked
                       ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 line-through opacity-80'
                       : 'bg-slate-900/60 border-slate-800/80 text-slate-200 hover:border-emerald-500/35'
                   }">
-                  <span class="w-5 h-5 mt-0.5 rounded-md border flex items-center justify-center shrink-0 ${
+                  <span class="w-5 h-5 mt-0.5 rounded-md border flex items-center justify-center shrink-0 \${
                     checked ? 'bg-emerald-500 border-emerald-400 text-slate-950' : 'border-emerald-500/45 text-transparent'
                   }">
                     <i class="ph ph-check-bold text-xs"></i>
                   </span>
-                  <span class="text-xs leading-snug">${escHtml(txt)}</span>
+                  <span class="text-xs leading-snug">\${escHtml(txt)}</span>
                 </button>
               `;
             }).join('')}
@@ -308,7 +302,7 @@
                 <span class="text-[11px] font-extrabold uppercase tracking-wider ${
                   hasActive ? 'text-emerald-300' : 'text-slate-300'
                 }">Calentamiento opcional</span>
-                ${hasActive ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                ${hasActive ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md \${
                   allDone ? 'bg-emerald-500/25 text-emerald-200' : 'bg-slate-900/80 text-emerald-300'
                 }">${doneSteps}/${totalSteps}</span>` : ''}
               </div>
@@ -316,7 +310,7 @@
             ${hasActive ? `
               <button type="button" onclick="ftToggleWarmupCollapse()"
                 class="px-2.5 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
-                ${state.collapsed ? 'Mostrar' : 'Ocultar'}
+                \${state.collapsed ? 'Mostrar' : 'Ocultar'}
               </button>
             ` : ''}
           </div>
@@ -332,7 +326,7 @@
     `;
   }
 
-  // ---------------- 3. CANDADO AL COMPLETAR + PALETA ÁMBAR EN TARJETA ----------------
+  // ---------------- 3. CANDADO AL COMPLETAR + PALETA ÁMBAR ----------------
   function hookCardDecorationsAndLock() {
     const origBuild = window.buildExerciseCardElement;
     if (typeof origBuild !== 'function' || origBuild.__ftExtrasHooked) return;
@@ -408,7 +402,7 @@
     window.buildExerciseCardElement.__ftExtrasHooked = true;
   }
 
-  // ---------------- 4. NAVEGACIÓN INTELIGENTE (< / > SALTA COMPLETADOS) ----------------
+  // ---------------- 4. NAVEGACIÓN INTELIGENTE ----------------
   function hookSmartNavigation() {
     const origNav = window.navigateExercise;
     if (typeof origNav === 'function' && !origNav.__ftSmartNavHooked) {
@@ -457,6 +451,7 @@
       window.rerenderCurrentDay = function () {
         const res = origRerender.apply(this, arguments);
         renderOptionalWarmupBar();
+        neutralizeHiddenAuthInputs();
         suppressPaymentAutofillEverywhere(document);
         return res;
       };
@@ -464,7 +459,29 @@
     }
   }
 
-  // ---------------- 5. ESCUDO GLOBAL ANTI-AUTOCOMPLETADO DE TARJETAS ----------------
+  // ---------------- 5. ESCUDO GLOBAL ANTI-TARJETAS Y ANTI-GESTOR DE CONTRASEÑAS ----------------
+  function neutralizeHiddenAuthInputs() {
+    ['user-select-screen', 'fitcloud-modal'].forEach(id => {
+      const container = document.getElementById(id);
+      if (!container) return;
+      const isHidden = container.classList.contains('hidden');
+      container.querySelectorAll('input').forEach(inp => {
+        const curType = String(inp.getAttribute('type') || inp.type || '').toLowerCase();
+        if (isHidden) {
+          if (curType === 'password' || curType === 'email') {
+            inp.dataset.ftOrigType = curType;
+            inp.type = 'hidden';
+            inp.disabled = true;
+          }
+        } else if (inp.dataset.ftOrigType) {
+          inp.type = inp.dataset.ftOrigType;
+          inp.disabled = false;
+          delete inp.dataset.ftOrigType;
+        }
+      });
+    });
+  }
+
   function isAuthOrProtectedInput(inp) {
     if (!inp || inp.tagName !== 'INPUT') return true;
     const t = String(inp.getAttribute('type') || inp.type || '').toLowerCase();
@@ -509,7 +526,7 @@
 
     autofillSeq += 1;
     inp.setAttribute('inputmode', isDecimal ? 'decimal' : 'numeric');
-    inp.setAttribute('autocomplete', 'off');
+    inp.setAttribute('autocomplete', 'one-time-code');
     inp.setAttribute('autocorrect', 'off');
     inp.setAttribute('autocapitalize', 'off');
     inp.setAttribute('spellcheck', 'false');
@@ -524,7 +541,7 @@
 
     inp.addEventListener('input', () => {
       const cleaned = isDecimal
-        ? inp.value.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
+        ? inp.value.replace(/,/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '\$1')
         : inp.value.replace(/[^0-9]/g, '');
       if (cleaned !== inp.value) {
         inp.value = cleaned;
@@ -538,11 +555,16 @@
   }
 
   function startGlobalAutofillShield() {
+    neutralizeHiddenAuthInputs();
     suppressPaymentAutofillEverywhere(document);
 
     if (typeof MutationObserver !== 'undefined' && document.body && !window.__ftAutofillObserver) {
       const observer = new MutationObserver((mutations) => {
+        let authClassTouched = false;
         for (const m of mutations) {
+          if (m.type === 'attributes' && (m.target.id === 'user-select-screen' || m.target.id === 'fitcloud-modal')) {
+            authClassTouched = true;
+          }
           for (const node of m.addedNodes) {
             if (!node || node.nodeType !== 1) continue;
             if (node.tagName === 'INPUT') {
@@ -552,12 +574,19 @@
             }
           }
         }
+        if (authClassTouched) neutralizeHiddenAuthInputs();
       });
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class']
+      });
       window.__ftAutofillObserver = observer;
     }
 
     document.addEventListener('focusin', (e) => {
+      neutralizeHiddenAuthInputs();
       if (e.target && e.target.tagName === 'INPUT') {
         hardenNumericInput(e.target);
       }
@@ -570,7 +599,7 @@
     hookSmartNavigation();
     renderOptionalWarmupBar();
     startGlobalAutofillShield();
-    console.log(`[FitTracker] Extras ${EXTRAS_VERSION} activos (Escudo global anti-tarjetas ON)`);
+    console.log(`[FitTracker] Extras ${EXTRAS_VERSION} activos (Escudo anti-tarjetas + anti-correos ON)`);
   }
 
   if (document.readyState === 'loading') {

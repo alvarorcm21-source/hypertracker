@@ -1,16 +1,17 @@
 /* =====================================================================
-   FITTRACKER NEXUS AUTH — v2.6.1 (Fase 3C)
-   1. Reemplaza selector manual Álvaro/Ariel y PIN 030693 por Login/SignUp real
-   2. Botón de ojo (ver/ocultar contraseña) en todos los campos de clave
-   3. Recuperación de contraseña completa (correo + pantalla de nueva clave)
-   4. Usa Supabase Auth con correo, contraseña y "Recordar sesión"
-   5. Carga directa por rol (coach / trainee) conservando 100% del historial
-   6. Sincroniza athlete_profile (Copiloto) con public.profiles en Supabase
+   FITTRACKER NEXUS AUTH — v2.8.0 (Entrega 1: Usuarios Iguales)
+   1. Login / Sign Up / Recuperar contraseña + ojo ver/ocultar clave
+   2. Autonomía total para TODOS los usuarios (Copiloto, Cambio de días,
+      Superseries, Mover/Sustraer, Progreso 360° y Respaldo JSON)
+   3. Rescata el botón Perfil y Objetivos (Copiloto) fuera del bloque Coach
+   4. Oculta UI heredada de Coach/Admin (Álv|Ari, Enviar a Ariel, banners)
+   5. Conserva 100% del historial local y nube de Álvaro y Ariel
+   6. Sincroniza athlete_profile con public.profiles en Supabase
 ===================================================================== */
 (function () {
   'use strict';
 
-  const AUTH_VERSION = 'v2.6.1';
+  const AUTH_VERSION = 'v2.8.0';
   window.FITTRACKER_VERSION = AUTH_VERSION;
 
   const SUPABASE_URL = 'https://ljshdeexouqbartlrumx.supabase.co';
@@ -23,11 +24,30 @@
   const sb = hasSupabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 
   let authMode = 'login'; // 'login' | 'signup' | 'forgot' | 'reset'
+  let activeDisplayName = '';
   let isRecoveryFlow =
     window.location.hash.includes('type=recovery') ||
     window.location.search.includes('type=recovery');
 
-  // Si el usuario desmarcó "Recordar sesión" y cerró el navegador, limpia sesión al reabrir
+  // ---------------- CSS PERMANENTE: OCULTAR UI HEREDADA DE COACH/ADMIN ----------------
+  function injectEqualUsersCSS() {
+    if (document.getElementById('ft-equal-users-css')) return;
+    const style = document.createElement('style');
+    style.id = 'ft-equal-users-css';
+    style.textContent = `
+      #header-coach-quick-switch,
+      #drawer-admin-switcher,
+      #admin-viewing-banner,
+      #combine-sync-ariel-wrap,
+      #btn-coach-export-plan,
+      #btn-trainee-import-plan,
+      #fitcloud-update-alert-box {
+        display: none !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
   function enforceRememberPreferenceSync() {
     if (isRecoveryFlow) return;
     const remember = localStorage.getItem(REMEMBER_PREF_KEY);
@@ -75,18 +95,20 @@
     else localStorage.setItem(key, JSON.stringify(val));
   }
 
+  // Mantiene compatibilidad exacta con activeLocalPid de supabase-sync.js
+  // y otorga autonomía completa (canEdit = true) a TODOS los usuarios.
   function resolveAppProfile(user, prof) {
-    const role = String(prof?.role || 'trainee').toLowerCase();
-    const fullName = String(prof?.full_name || user?.user_metadata?.full_name || user?.email || 'Atleta').trim();
+    const role = String(prof?.role || 'user').toLowerCase();
+    const fullName = String(
+      prof?.full_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Atleta'
+    ).trim();
     const lowerName = fullName.toLowerCase();
 
-    if (role === 'coach' || role === 'superadmin' || role === 'admin') {
-      return { pid: 'alvaro', isAdmin: true, fullName, role: 'coach' };
-    }
-    if (lowerName.includes('ariel') || role === 'trainee') {
-      return { pid: 'ariel', isAdmin: false, fullName, role: 'trainee' };
-    }
-    return { pid: 'ariel', isAdmin: false, fullName, role: 'trainee' };
+    const isLegacyAlvaro =
+      role === 'coach' || role === 'superadmin' || role === 'admin' || lowerName.includes('alvaro') || lowerName.includes('álvaro');
+
+    const pid = isLegacyAlvaro ? 'alvaro' : 'ariel';
+    return { pid, canEdit: true, fullName, role: 'user' };
   }
 
   // ---------------- SINCRONIZACIÓN DE athlete_profile EN SUPABASE ----------------
@@ -110,6 +132,91 @@
       await sb.from('profiles').update({ athlete_profile: localProf }).eq('id', user.id);
     } catch (err) {
       console.warn('[FitTracker Auth] No se pudo respaldar athlete_profile:', err);
+    }
+  }
+
+  // ---------------- APLICAR INTERFAZ DE USUARIOS IGUALES ----------------
+  function applyEqualUserUI() {
+    injectEqualUsersCSS();
+
+    const cached = readLS(SESSION_KEY, null);
+    const pid = typeof viewingProfileId !== 'undefined' ? viewingProfileId : (cached?.userId || 'alvaro');
+    const displayName = activeDisplayName || cached?.fullName || (typeof USER_PROFILES !== 'undefined' && USER_PROFILES[pid]?.name) || 'Atleta';
+
+    // Actualiza metadatos en memoria para que toda la app muestre el nombre real del usuario
+    if (typeof USER_PROFILES !== 'undefined' && USER_PROFILES[pid]) {
+      USER_PROFILES[pid].name = displayName;
+      USER_PROFILES[pid].hasBodyTab = true;
+    }
+
+    // 1. Rescata el botón Perfil y Objetivos (Copiloto) para que SIEMPRE sea visible en el menú
+    const drawerNav = document.querySelector('#console-drawer nav');
+    const scheduleBtn = document.getElementById('nav-console-schedule');
+    if (drawerNav) {
+      let copilotBtn = document.getElementById('ft-copilot-drawer-btn');
+      if (!copilotBtn) {
+        copilotBtn = document.createElement('button');
+        copilotBtn.id = 'ft-copilot-drawer-btn';
+        copilotBtn.type = 'button';
+        copilotBtn.setAttribute('onclick', 'ftOpenCopilotProfile()');
+        copilotBtn.className = 'w-full px-3.5 py-3 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-sm font-bold flex items-center gap-3 transition text-left mt-1.5';
+        copilotBtn.innerHTML = '<i class="ph ph-sliders-horizontal text-xl"></i><div><span class="block leading-tight">Perfil y Objetivos</span><span class="text-[11px] font-normal text-emerald-200/75">Copiloto, metas y cuidados</span></div>';
+      } else {
+        copilotBtn.className = 'w-full px-3.5 py-3 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-sm font-bold flex items-center gap-3 transition text-left mt-1.5';
+        copilotBtn.innerHTML = '<i class="ph ph-sliders-horizontal text-xl"></i><div><span class="block leading-tight">Perfil y Objetivos</span><span class="text-[11px] font-normal text-emerald-200/75">Copiloto, metas y cuidados</span></div>';
+      }
+      if (scheduleBtn && scheduleBtn.parentElement === drawerNav) {
+        if (scheduleBtn.nextElementSibling !== copilotBtn) {
+          scheduleBtn.insertAdjacentElement('afterend', copilotBtn);
+        }
+      } else if (copilotBtn.parentElement !== drawerNav) {
+        drawerNav.prepend(copilotBtn);
+      }
+    }
+
+    // 2. Oculta el contenedor antiguo "Sincronización Coach" en el drawer
+    const exportBtn = document.getElementById('btn-coach-export-plan');
+    if (exportBtn && exportBtn.parentElement) {
+      exportBtn.parentElement.classList.add('hidden');
+    }
+
+    // 3. Limpia textos de cabecera, drawer y modal de nube (sin "Coach", "Admin" ni "Trainee")
+    const drawerName = document.getElementById('drawer-logged-name');
+    if (drawerName) drawerName.textContent = displayName;
+
+    const roleBadge = document.getElementById('drawer-role-badge');
+    if (roleBadge) {
+      roleBadge.textContent = 'Atleta';
+      roleBadge.className = 'text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/35 shrink-0';
+    }
+
+    const headerSub = document.getElementById('header-profile-subtitle');
+    if (headerSub) headerSub.textContent = `Sesión: ${displayName}`;
+
+    const backupLabel = document.getElementById('backup-profile-label');
+    if (backupLabel) backupLabel.textContent = displayName;
+
+    const fcRole = document.getElementById('fc-user-role');
+    if (fcRole) fcRole.textContent = 'ATLETA';
+
+    const fcSub = document.getElementById('fitcloud-drawer-sub');
+    if (fcSub && fcSub.textContent.includes('Nube activa')) {
+      fcSub.textContent = 'Nube activa · Sincronizado';
+    }
+
+    const verEl = document.getElementById('fittracker-real-version');
+    if (verEl) {
+      verEl.textContent = `FitTracker ${AUTH_VERSION} · Beta Abierta`;
+    }
+
+    // 4. Oculta cualquier checkbox heredado de "sincronizar con Ariel" en Cambio de días
+    const schedView = document.getElementById('view-schedule');
+    if (schedView) {
+      schedView.querySelectorAll('label').forEach(lbl => {
+        if ((lbl.textContent || '').toLowerCase().includes('ariel')) {
+          lbl.classList.add('hidden');
+        }
+      });
     }
   }
 
@@ -151,7 +258,6 @@
         </div>
 
         <div class="bg-[#0f172a] border border-slate-800 rounded-3xl p-5 shadow-2xl space-y-4">
-          <!-- Selector Login / Registro -->
           <div id="nexus-tabs" class="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-2xl border border-slate-800">
             <button type="button" id="nexus-tab-login" onclick="ftNexusSetMode('login')"
               class="py-2 rounded-xl text-xs font-extrabold transition bg-blue-600 text-white shadow">
@@ -164,21 +270,18 @@
           </div>
 
           <form id="nexus-auth-form" onsubmit="ftNexusSubmit(event)" class="space-y-3">
-            <!-- Nombre (solo Sign Up) -->
             <div id="nexus-name-wrap" class="hidden">
-              <label class="text-[11px] font-semibold text-slate-400 block mb-1">Nombre completo</label>
-              <input id="nexus-fullname" type="text" autocomplete="name" placeholder="Ej. Álvaro / Ariel"
+              <label class="text-[11px] font-semibold text-slate-400 block mb-1">Nombre o apodo</label>
+              <input id="nexus-fullname" type="text" autocomplete="name" placeholder="Ej. Camila, Diego..."
                 class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500">
             </div>
 
-            <!-- Correo (Login, Sign Up, Forgot) -->
             <div id="nexus-email-wrap">
               <label class="text-[11px] font-semibold text-slate-400 block mb-1">Correo electrónico</label>
               <input id="nexus-email" type="email" required autocomplete="email" placeholder="tu@correo.com"
                 class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500">
             </div>
 
-            <!-- Contraseña (Login y Sign Up) -->
             <div id="nexus-pass-wrap">
               <div class="flex items-center justify-between mb-1">
                 <label class="text-[11px] font-semibold text-slate-400">Contraseña</label>
@@ -198,7 +301,6 @@
               </div>
             </div>
 
-            <!-- Nueva contraseña (solo modo Reset tras abrir enlace del correo) -->
             <div id="nexus-reset-wrap" class="hidden space-y-3">
               <div>
                 <label class="text-[11px] font-semibold text-slate-400 block mb-1">Nueva contraseña</label>
@@ -226,7 +328,6 @@
               </div>
             </div>
 
-            <!-- Recordar sesión -->
             <label id="nexus-remember-wrap" class="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
               <input id="nexus-remember" type="checkbox" checked class="w-4 h-4 accent-cyan-500 rounded">
               <span class="text-xs text-slate-300">Recordar sesión en este dispositivo</span>
@@ -280,7 +381,6 @@
     if (errEl) errEl.classList.add('hidden');
     if (okEl) okEl.classList.add('hidden');
 
-    // Reset visibilidad y requeridos
     if (tabs) tabs.classList.toggle('hidden', authMode === 'forgot' || authMode === 'reset');
     if (nameWrap) nameWrap.classList.toggle('hidden', authMode !== 'signup');
     if (emailWrap) emailWrap.classList.toggle('hidden', authMode === 'reset');
@@ -343,13 +443,14 @@
       const cached = readLS(SESSION_KEY, null);
       if (cached && cached.userId) {
         profRow = {
-          full_name: cached.fullName || (cached.userId === 'alvaro' ? 'Álvaro' : 'Ariel'),
-          role: cached.isAdminVerified ? 'coach' : 'trainee'
+          full_name: cached.fullName || 'Atleta',
+          role: cached.userId === 'alvaro' ? 'coach' : 'trainee'
         };
       }
     }
 
     const mapped = resolveAppProfile(user, profRow);
+    activeDisplayName = mapped.fullName;
 
     if (profRow) {
       await syncAthleteProfileFromCloud(user.id, mapped.pid, profRow);
@@ -357,7 +458,7 @@
 
     writeLS(SESSION_KEY, {
       userId: mapped.pid,
-      isAdminVerified: mapped.isAdmin,
+      isAdminVerified: true, // Todos los usuarios tienen autonomía total sobre su propia cuenta
       fullName: mapped.fullName,
       email: user.email,
       authUid: user.id
@@ -365,8 +466,20 @@
     sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
 
     if (typeof window.enterApp === 'function') {
-      window.enterApp(mapped.pid, mapped.isAdmin);
+      window.enterApp(mapped.pid, true);
     }
+
+    applyEqualUserUI();
+
+    // Expone evento para módulos futuros (Wizard 3D y Grupos de Entrenamiento)
+    window.FT_AUTH_USER = {
+      id: user.id,
+      email: user.email,
+      fullName: mapped.fullName,
+      pid: mapped.pid,
+      profile: profRow
+    };
+    window.dispatchEvent(new CustomEvent('ft:auth-ready', { detail: window.FT_AUTH_USER }));
 
     if (isFreshLogin) {
       notify(`¡Bienvenido, ${mapped.fullName}!`);
@@ -414,7 +527,7 @@
       } else if (authMode === 'reset') {
         if (newPass.length < 6) throw new Error('La nueva contraseña debe tener al menos 6 caracteres.');
         if (newPass !== confPass) throw new Error('Las contraseñas no coinciden.');
-        const { data, error } = await sb.auth.updateUser({ password: newPass });
+        const { error } = await sb.auth.updateUser({ password: newPass });
         if (error) throw error;
 
         isRecoveryFlow = false;
@@ -475,13 +588,15 @@
     }
   };
 
-  // ---------------- HOOKS DE CIERRE DE SESIÓN Y COPILOTO ----------------
+  // ---------------- HOOKS DE CICLO DE VIDA ----------------
   function hookAuthLifecycle() {
     const origLogout = window.logoutToUserSelect;
     window.logoutToUserSelect = async function () {
       if (typeof window.closeConsoleDrawer === 'function') window.closeConsoleDrawer();
       localStorage.removeItem(SESSION_KEY);
       sessionStorage.removeItem(SESSION_ALIVE_KEY);
+      activeDisplayName = '';
+      window.FT_AUTH_USER = null;
       if (sb) {
         try { await sb.auth.signOut(); } catch {}
       }
@@ -512,19 +627,25 @@
       window.ftSaveCopilotProfile.__ftAuthHooked = true;
     }
 
-    const verEl = document.getElementById('fittracker-real-version');
-    if (verEl) {
-      verEl.textContent = `FitTracker ${AUTH_VERSION} · Nexus Auth`;
-    }
+    ['enterApp', 'updateRoleAndDrawerUI', 'updateHeaderAndTabsForProfile', 'openConsoleDrawer', 'renderScheduleView'].forEach(fnName => {
+      const orig = window[fnName];
+      if (typeof orig !== 'function' || orig.__ftEqualUserHooked) return;
+      window[fnName] = function () {
+        const res = orig.apply(this, arguments);
+        applyEqualUserUI();
+        return res;
+      };
+      window[fnName].__ftEqualUserHooked = true;
+    });
   }
 
   async function bootNexusAuth() {
+    injectEqualUsersCSS();
     renderNexusAuthScreen();
     hookAuthLifecycle();
 
     if (!sb) return;
 
-    // Escucha el evento cuando el usuario vuelve desde el enlace de recuperación del correo
     sb.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY') {
         isRecoveryFlow = true;
