@@ -1,7 +1,8 @@
 {
-  "name": "FitTracker v1.0.0",
+  "id": "./",
+  "name": "FitTracker",
   "short_name": "FitTracker",
-  "description": "Entrenamiento basado en ciencia · Modo Coach y Entrenado",
+  "description": "Entrenamiento basado en ciencia, progresión inteligente y grupos de entrenamiento",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#070b14",
