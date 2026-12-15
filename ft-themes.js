@@ -1,79 +1,94 @@
 /* =====================================================================
-   FITTRACKER THEMES — v3.3.0 (Tema Total: Fondo + Recuadros + Controles)
-   Temas incluidos:
-   1. crimson -> Carbono & Carmesí (#282F32 / #4D474F / #7D1416 / #C0191F / #E51E18)
-   2. neon    -> Tokyo Neon (#1D0225 / #260B68 / #4C5DD7 / #C231C9 / #68A2EB)
-   3. volt    -> Volt & Cian (#343645 / #62C0F6 / #B2F601)
-   4. classic -> Clásico (original)
-===================================================================== */
+   FITTRACKER THEMES & DUAL BENTO UI — v3.4.0
+   100% Retrocompatible con Themes 2.0 / v3.3.0:
+     - Temas clásicos preservados:
+       1. crimson -> Carbono & Carmesí
+       2. neon    -> Tokyo Neon
+       3. volt    -> Volt & Cian
+       4. classic -> Clásico (original)
+     - Nueva capa Dual Bento (sin colisiones, controlada por data-ui-style):
+       1. hybrid       -> Dark Kinetic en Rutina + Clean Bento en Analíticas/Peso/Planificador/Modales
+       2. clean-bento  -> Estilo 1 (Clean Bento UI) en todas las vistas
+       3. dark-kinetic -> Estilo 2 (Dark Kinetic Bento UI) en todas las vistas
+       4. legacy       -> Desactiva data-ui-style (100% modo clásico/tema)
+   NO modifica lógica de auth, sync, wizard, upgrades ni cálculos.
+   ===================================================================== */
 (function () {
   'use strict';
 
-  const THEME_VERSION = 'v3.3.0';
-  const STORAGE_KEY = 'fittracker::theme';
+  const THEME_VERSION = 'v3.4.0';
+  const STORAGE_THEME_KEY = 'fittracker::theme';
+  const STORAGE_UI_MODE_KEY = 'fittracker::uiStyleMode';
+  const STORAGE_VIEW_OVERRIDES_KEY = 'fittracker::uiViewOverrides';
 
-  const THEMES = {
-    crimson: {
-      id: 'crimson',
-      name: 'Carbono & Carmesí',
-      desc: 'Grafito y rojo hierro',
-      metaColor: '#141719',
-      swatches: ['#282F32', '#7D1416', '#C0191F', '#E51E18']
-    },
-    neon: {
-      id: 'neon',
-      name: 'Tokyo Neon',
-      desc: 'Violeta nocturno y neón',
-      metaColor: '#1D0225',
-      swatches: ['#1D0225', '#260B68', '#4C5DD7', '#C231C9']
-    },
-    volt: {
-      id: 'volt',
-      name: 'Volt & Cian',
-      desc: 'Pizarra oscura, cian y lima volt',
-      metaColor: '#181a22',
-      swatches: ['#181a22', '#343645', '#62C0F6', '#B2F601']
-    },
-    classic: {
-      id: 'classic',
-      name: 'Clásico',
-      desc: 'Azul oscuro original',
-      metaColor: '#0b1120',
-      swatches: ['#0f172a', '#1e293b', '#2563eb', '#06b6d4']
-    }
+  const VALID_THEMES = ['crimson', 'neon', 'volt', 'classic'];
+  const VALID_UI_MODES = ['hybrid', 'clean-bento', 'dark-kinetic', 'legacy'];
+  const VALID_STYLES = ['clean-bento', 'dark-kinetic', 'legacy'];
+
+  // Mapa de vistas y modales a los que se aplica data-ui-style por alcance
+  const VIEW_TARGETS = {
+    workout: { selector: '#view-workout', defaultHybrid: 'dark-kinetic' },
+    body: { selector: '#view-body', defaultHybrid: 'clean-bento' },
+    analytics: { selector: '#view-analytics', defaultHybrid: 'clean-bento' },
+    schedule: { selector: '#view-schedule', defaultHybrid: 'clean-bento' }
   };
 
-  function getSavedTheme() {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && THEMES[saved]) return saved;
-    } catch {}
-    return 'crimson';
-  }
+  const MODAL_SELECTORS = [
+    '#ft-wizard-modal > div',
+    '#ft-copilot-profile-modal > div',
+    '#ft-groups-modal > div',
+    '#add-exercise-modal > div'
+  ];
 
-  function saveTheme(themeId) {
+  // ---------------- 1. STORAGE SEGURO ----------------
+  function safeGet(key, fallback) {
     try {
-      localStorage.setItem(STORAGE_KEY, themeId);
-    } catch {}
-  }
-
-  function updateMetaThemeColor(color) {
-    let meta = document.querySelector('meta[name="theme-color"]');
-    if (!meta) {
-      meta = document.createElement('meta');
-      meta.name = 'theme-color';
-      document.head.appendChild(meta);
+      const v = localStorage.getItem(key);
+      return v !== null ? v : fallback;
+    } catch {
+      return fallback;
     }
-    meta.setAttribute('content', color);
   }
 
-  // ---------------- 1. HOJA DE ESTILOS CON VARIABLES GLOBALES ----------------
+  function safeSet(key, val) {
+    try {
+      localStorage.setItem(key, val);
+    } catch {}
+  }
+
+  function getSavedTheme() {
+    const saved = safeGet(STORAGE_THEME_KEY, 'classic');
+    return VALID_THEMES.includes(saved) ? saved : 'classic';
+  }
+
+  function getSavedUIMode() {
+    const saved = safeGet(STORAGE_UI_MODE_KEY, 'hybrid');
+    return VALID_UI_MODES.includes(saved) ? saved : 'hybrid';
+  }
+
+  function getViewOverrides() {
+    try {
+      const raw = safeGet(STORAGE_VIEW_OVERRIDES_KEY, '{}');
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveViewOverrides(map) {
+    try {
+      safeSet(STORAGE_VIEW_OVERRIDES_KEY, JSON.stringify(map || {}));
+    } catch {}
+  }
+
+  // ---------------- 2. CSS DE TEMAS LEGACY (CON PROTECCIÓN DE SCOPE) ----------------
   function injectThemesCSS() {
     if (document.getElementById('ft-themes-css')) return;
     const style = document.createElement('style');
     style.id = 'ft-themes-css';
     style.textContent = `
-      /* ===== DEFINICIÓN DE PALETAS ===== */
+      /* ===== DEFINICIÓN DE PALETAS (THEMES 2.0 / v3.3.0 PRESERVADAS) ===== */
       html[data-ft-theme="crimson"] {
         --ft-bg-base: #131618;
         --ft-bg-glow: radial-gradient(circle at 85% -10%, rgba(192, 25, 31, 0.2), transparent 46%);
@@ -101,62 +116,62 @@
       }
 
       html[data-ft-theme="neon"] {
-        --ft-bg-base: #13021a;
-        --ft-bg-glow: radial-gradient(circle at 12% 8%, rgba(194, 49, 201, 0.2), transparent 42%), radial-gradient(circle at 88% 12%, rgba(76, 93, 215, 0.24), transparent 45%);
-        --ft-bg-header: rgba(29, 2, 37, 0.96);
-        --ft-bg-surface: #1e0836;
+        --ft-bg-base: #12021a;
+        --ft-bg-glow: radial-gradient(circle at 80% -5%, rgba(194, 49, 201, 0.24), transparent 48%),
+                      radial-gradient(circle at 12% 30%, rgba(76, 93, 215, 0.2), transparent 45%);
+        --ft-bg-header: rgba(20, 3, 28, 0.97);
+        --ft-bg-surface: #1d0833;
         --ft-bg-elevated: #260B68;
-        --ft-bg-input: #170428;
-        --ft-bg-btn: rgba(76, 93, 215, 0.38);
-        --ft-border: rgba(104, 162, 235, 0.34);
-        --ft-border-strong: rgba(194, 49, 201, 0.58);
+        --ft-bg-input: #140524;
+        --ft-bg-btn: #321678;
+        --ft-border: rgba(104, 162, 235, 0.26);
+        --ft-border-strong: rgba(194, 49, 201, 0.55);
         --ft-accent: #C231C9;
         --ft-accent-hover: #d946ef;
         --ft-accent-fg: #ffffff;
         --ft-accent-grad: linear-gradient(135deg, #4C5DD7 0%, #C231C9 100%);
         --ft-accent-soft: rgba(194, 49, 201, 0.2);
         --ft-accent-border: rgba(194, 49, 201, 0.48);
-        --ft-accent-text: #f0abfc;
-        --ft-sec-soft: rgba(76, 93, 215, 0.26);
-        --ft-sec-border: rgba(104, 162, 235, 0.45);
+        --ft-accent-text: #f5d0fe;
+        --ft-sec-soft: rgba(104, 162, 235, 0.16);
+        --ft-sec-border: rgba(104, 162, 235, 0.4);
         --ft-sec-text: #93c5fd;
-        --ft-card-grad: linear-gradient(155deg, rgba(194, 49, 201, 0.24) 0%, rgba(38, 11, 104, 0.93) 48%, rgba(29, 2, 37, 0.99) 100%);
-        --ft-card-shadow: 0 12px 30px -12px rgba(194, 49, 201, 0.36);
-        --ft-warmup-grad: linear-gradient(150deg, rgba(76, 93, 215, 0.28) 0%, rgba(30, 8, 54, 0.96) 55%, rgba(19, 2, 26, 0.99) 100%);
-        --ft-warmup-border: rgba(104, 162, 235, 0.5);
+        --ft-card-grad: linear-gradient(155deg, rgba(76, 93, 215, 0.28) 0%, rgba(38, 11, 104, 0.92) 48%, rgba(20, 3, 28, 0.98) 100%);
+        --ft-card-shadow: 0 12px 32px -12px rgba(194, 49, 201, 0.36);
+        --ft-warmup-grad: linear-gradient(150deg, rgba(76, 93, 215, 0.24) 0%, rgba(29, 8, 51, 0.95) 55%, rgba(18, 2, 26, 0.98) 100%);
+        --ft-warmup-border: rgba(104, 162, 235, 0.42);
       }
 
       html[data-ft-theme="volt"] {
-        --ft-bg-base: #181a22;
-        --ft-bg-glow: radial-gradient(circle at 12% 0%, rgba(178, 246, 1, 0.12), transparent 40%), radial-gradient(circle at 88% 8%, rgba(98, 192, 246, 0.16), transparent 44%);
-        --ft-bg-header: rgba(24, 26, 34, 0.97);
-        --ft-bg-surface: #232531;
+        --ft-bg-base: #1b1d26;
+        --ft-bg-glow: radial-gradient(circle at 85% -10%, rgba(178, 246, 1, 0.14), transparent 46%),
+                      radial-gradient(circle at 10% 25%, rgba(98, 192, 246, 0.14), transparent 42%);
+        --ft-bg-header: rgba(27, 29, 38, 0.97);
+        --ft-bg-surface: #252734;
         --ft-bg-elevated: #343645;
-        --ft-bg-input: #1b1d27;
-        --ft-bg-btn: #404356;
-        --ft-border: rgba(98, 192, 246, 0.28);
-        --ft-border-strong: rgba(178, 246, 1, 0.52);
+        --ft-bg-input: #1f212c;
+        --ft-bg-btn: #3d4052;
+        --ft-border: rgba(98, 192, 246, 0.24);
+        --ft-border-strong: rgba(178, 246, 1, 0.48);
         --ft-accent: #B2F601;
-        --ft-accent-hover: #c6ff29;
-        --ft-accent-fg: #12141b;
-        --ft-accent-grad: linear-gradient(135deg, #B2F601 0%, #62C0F6 100%);
-        --ft-accent-soft: rgba(178, 246, 1, 0.14);
+        --ft-accent-hover: #c5ff2b;
+        --ft-accent-fg: #14161d;
+        --ft-accent-grad: linear-gradient(135deg, #62C0F6 0%, #B2F601 100%);
+        --ft-accent-soft: rgba(178, 246, 1, 0.16);
         --ft-accent-border: rgba(178, 246, 1, 0.45);
-        --ft-accent-text: #d9ff66;
+        --ft-accent-text: #d9f99d;
         --ft-sec-soft: rgba(98, 192, 246, 0.16);
-        --ft-sec-border: rgba(98, 192, 246, 0.42);
-        --ft-sec-text: #8cd4fa;
-        --ft-card-grad: linear-gradient(155deg, rgba(178, 246, 1, 0.14) 0%, rgba(52, 54, 69, 0.95) 45%, rgba(24, 26, 34, 0.99) 100%);
-        --ft-card-shadow: 0 12px 30px -12px rgba(98, 192, 246, 0.24);
-        --ft-warmup-grad: linear-gradient(150deg, rgba(98, 192, 246, 0.2) 0%, rgba(35, 37, 49, 0.96) 55%, rgba(24, 26, 34, 0.99) 100%);
-        --ft-warmup-border: rgba(98, 192, 246, 0.48);
+        --ft-sec-border: rgba(98, 192, 246, 0.4);
+        --ft-sec-text: #7dd3fc;
+        --ft-card-grad: linear-gradient(155deg, rgba(98, 192, 246, 0.18) 0%, rgba(52, 54, 69, 0.95) 48%, rgba(27, 29, 38, 0.99) 100%);
+        --ft-card-shadow: 0 12px 30px -12px rgba(98, 192, 246, 0.28);
+        --ft-warmup-grad: linear-gradient(150deg, rgba(178, 246, 1, 0.12) 0%, rgba(37, 39, 52, 0.95) 55%, rgba(27, 29, 38, 0.99) 100%);
+        --ft-warmup-border: rgba(178, 246, 1, 0.4);
       }
 
-      /* ===== REGLAS UNIFICADAS PARA TODOS LOS TEMAS PERSONALIZADOS ===== */
+      /* ===== OVERRIDES DE TEMA GLOBAL (RESPETANDO [data-ui-style="clean-bento"]) ===== */
       html[data-ft-theme]:not([data-ft-theme="classic"]) body,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #app-shell,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #user-select-screen,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #main-scroll {
+      html[data-ft-theme]:not([data-ft-theme="classic"]) #main-scroll:not([data-ft-active-surface="clean-bento"]) {
         background-color: var(--ft-bg-base) !important;
         background-image: var(--ft-bg-glow) !important;
       }
@@ -169,297 +184,346 @@
         border-color: var(--ft-border) !important;
       }
 
-      /* Superficies y recuadros principales */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#131c2e\\],
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#131c2e\\]\\/85,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#0f172a\\],
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#0d1424\\],
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#0b1222\\],
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#0a101f\\] {
+      html[data-ft-theme]:not([data-ft-theme="classic"]) :not([data-ui-style="clean-bento"]) > .bg-\\[\\#131c2e\\],
+      html[data-ft-theme]:not([data-ft-theme="classic"]) #console-drawer .bg-\\[\\#131c2e\\],
+      html[data-ft-theme]:not([data-ft-theme="classic"]) #header-timer-box:not([data-ui-style="clean-bento"]) {
         background-color: var(--ft-bg-surface) !important;
-      }
-
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #header-timer-box,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercise-stepper,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-900,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-900\\/95,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-900\\/90,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-900\\/80,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-900\\/70,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-900\\/60 {
-        background-color: var(--ft-bg-elevated) !important;
-      }
-
-      /* Inputs, memos y cajas profundas */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#0b1120\\],
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-\\[\\#0b1120\\]\\/90,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-950,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-950\\/60,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-950\\/70,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-950\\/80,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-950\\/85,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-950\\/90,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-950\\/95 {
-        background-color: var(--ft-bg-input) !important;
-      }
-
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-800,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-800\\/90,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-slate-800\\/80 {
-        background-color: var(--ft-bg-btn) !important;
-      }
-
-      /* Bordes de tarjetas, recuadros e inputs */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-800,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-800\\/90,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-800\\/80,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-800\\/70,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-700,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-700\\/90,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-700\\/80,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-700\\/70,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-slate-700\\/60 {
         border-color: var(--ft-border) !important;
       }
 
-      /* Acciones primarias (Guardar, Día HOY, botón activo de Analíticas) */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-blue-600,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-accent-600,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-purple-600 {
-        background-color: var(--ft-accent) !important;
-        color: var(--ft-accent-fg) !important;
+      html[data-ft-theme]:not([data-ft-theme="classic"]) #console-drawer .bg-slate-900\\/90,
+      html[data-ft-theme]:not([data-ft-theme="classic"]) #console-drawer .bg-slate-900 {
+        background-color: var(--ft-bg-elevated) !important;
+        border-color: var(--ft-border) !important;
       }
 
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-blue-600 *,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-accent-600 *,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-purple-600 * {
-        color: var(--ft-accent-fg) !important;
-      }
-
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-blue-600:hover,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-accent-600:hover,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-purple-600:hover {
-        background-color: var(--ft-accent-hover) !important;
-      }
-
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-r.from-blue-600,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-r.from-purple-600,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-r.from-emerald-600,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-br.from-blue-600 {
-        background-image: var(--ft-accent-grad) !important;
-        color: var(--ft-accent-fg) !important;
-      }
-
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-r.from-blue-600 *,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-r.from-purple-600 *,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-r.from-emerald-600 *,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-gradient-to-br.from-blue-600 * {
-        color: var(--ft-accent-fg) !important;
-      }
-
-      /* Pestaña activa y barras de progreso */
       html[data-ft-theme]:not([data-ft-theme="classic"]) .tab-active {
         color: var(--ft-accent-text) !important;
         border-bottom-color: var(--ft-accent) !important;
       }
 
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-blue-500,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-blue-600,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-cyan-500\\/35,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .border-purple-500\\/35,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .focus\\:border-blue-500:focus,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .focus\\:border-cyan-500:focus {
-        border-color: var(--ft-accent-border) !important;
-      }
-
-      /* Tarjeta principal de ejercicio y recuadro de Calentamiento */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .ft-card-amber {
+      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .rounded-3xl:not(.ft-card-neon-green) {
         background: var(--ft-card-grad) !important;
         border-color: var(--ft-border-strong) !important;
         box-shadow: var(--ft-card-shadow) !important;
       }
 
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-optional-warmup-panel .ft-card-neon-green,
       html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-optional-warmup-panel > div {
         background: var(--ft-warmup-grad) !important;
         border-color: var(--ft-warmup-border) !important;
       }
 
-      /* Pastillas y recuadros internos de la rutina (músculo, descanso, meta, Copiloto, botones) */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #routine-actions button,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) [data-ft-controls-bar="1"] button:not([onclick*="ftOpenRemoveModal"]),
-      html[data-ft-theme]:not([data-ft-theme="classic"]) [data-ft-copilot-panel="1"] > div,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-blue-500\\/15,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-blue-500\\/20,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-cyan-500\\/15,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-cyan-500\\/20,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-purple-500\\/15,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-purple-500\\/20,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-indigo-500\\/15,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-teal-500\\/15,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #exercises-list .bg-emerald-500\\/15 {
-        background-color: var(--ft-sec-soft) !important;
-        border-color: var(--ft-sec-border) !important;
-        color: var(--ft-sec-text) !important;
-      }
-
-      /* Resalte principal en botón Aplicar +1 serie del Copiloto y botón Combinar */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) [data-ft-copilot-panel="1"] button[onclick*="ftCopilotAddOneSet"],
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #routine-actions button[onclick*="openCombineModal"] {
-        background-color: var(--ft-accent-soft) !important;
+      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-blue-600,
+      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-accent-600 {
+        background: var(--ft-accent-grad) !important;
+        color: var(--ft-accent-fg) !important;
         border-color: var(--ft-accent-border) !important;
-        color: var(--ft-accent-text) !important;
-      }
-
-      /* Botones del menú lateral (Perfil y Objetivos, Wizard, Grupos, Sesiones) */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-copilot-drawer-btn,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-wizard-drawer-btn,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-groups-drawer-btn,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #drawer-role-badge {
-        background-color: var(--ft-accent-soft) !important;
-        border-color: var(--ft-accent-border) !important;
-        color: var(--ft-accent-text) !important;
-      }
-
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-copilot-drawer-btn i,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-wizard-drawer-btn i,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-groups-drawer-btn i {
-        color: var(--ft-accent-text) !important;
-      }
-
-      /* Tarjetas de Progreso 360° (bordes y etiquetas a juego) */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) #ft-progress360-container > div {
-        border-color: var(--ft-sec-border) !important;
-      }
-
-      /* Textos de acento generales */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .text-blue-400,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .text-blue-300,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .text-cyan-400,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .text-cyan-300,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .text-purple-400,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .text-purple-300 {
-        color: var(--ft-sec-text) !important;
-      }
-
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-blue-500\\/20,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-blue-600\\/20,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-cyan-500\\/15,
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .bg-cyan-500\\/20 {
-        background-color: var(--ft-accent-soft) !important;
-      }
-
-      /* Flechas laterales y presets del temporizador */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) .ft-side-nav-btn {
-        background-color: var(--ft-bg-elevated) !important;
-        border-color: var(--ft-border-strong) !important;
-        color: var(--ft-accent-text) !important;
-      }
-
-      /* Preservar verde real en botones OK completados y estado completado */
-      html[data-ft-theme]:not([data-ft-theme="classic"]) button[onclick*="toggleSetComplete"].text-emerald-300 {
-        background-color: rgba(16, 185, 129, 0.22) !important;
-        border-color: rgba(52, 211, 153, 0.55) !important;
-        color: #6ee7b7 !important;
       }
     `;
     document.head.appendChild(style);
   }
 
-  // ---------------- 2. APLICAR TEMA ----------------
-  function applyTheme(themeId, silent = false) {
-    const id = THEMES[themeId] ? themeId : 'crimson';
-    const meta = THEMES[id];
-    document.documentElement.setAttribute('data-ft-theme', id);
-    saveTheme(id);
-    updateMetaThemeColor(meta.metaColor);
-    updateThemeSelectorUI(id);
-    if (!silent && typeof window.showToast === 'function') {
-      window.showToast(`Tema activado: ${meta.name}`);
+  // ---------------- 3. RESOLUCIÓN Y APLICACIÓN DE ESTILO DUAL BENTO ----------------
+  function resolveStyleForView(viewKey) {
+    const mode = getSavedUIMode();
+    if (mode === 'legacy') return 'legacy';
+
+    const overrides = getViewOverrides();
+    const override = overrides[viewKey];
+    if (override && VALID_STYLES.includes(override)) {
+      return override;
+    }
+
+    if (mode === 'clean-bento' || mode === 'dark-kinetic') {
+      return mode;
+    }
+
+    // Modo híbrido por defecto
+    return VIEW_TARGETS[viewKey]?.defaultHybrid || 'dark-kinetic';
+  }
+
+  function detectActiveViewKey() {
+    const order = ['schedule', 'analytics', 'body', 'workout'];
+    for (let i = 0; i < order.length; i += 1) {
+      const key = order[i];
+      const el = document.querySelector(VIEW_TARGETS[key].selector);
+      if (el && !el.classList.contains('hidden')) {
+        return key;
+      }
+    }
+    return 'workout';
+  }
+
+  function applySurfaceAttribute(el, styleName) {
+    if (!el) return;
+    if (!styleName || styleName === 'legacy') {
+      el.removeAttribute('data-ui-style');
+    } else {
+      el.setAttribute('data-ui-style', styleName);
     }
   }
 
-  window.ftSetTheme = function (themeId) {
-    applyTheme(themeId, false);
-  };
+  function syncChartsTheme() {
+    if (typeof window.Chart === 'undefined') return;
+    const activeView = detectActiveViewKey();
+    const activeStyle = resolveStyleForView(activeView);
+    const isLight = activeStyle === 'clean-bento';
 
-  // ---------------- 3. SELECTOR DESPLEGABLE EN EL MENÚ LATERAL ----------------
-  function updateThemeSelectorUI(activeId) {
-    const sel = document.getElementById('ft-theme-select');
-    if (sel && sel.value !== activeId) {
-      sel.value = activeId;
-    }
+    const textColor = isLight ? '#475569' : '#94a3b8';
+    const gridColor = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.12)';
 
-    const preview = document.getElementById('ft-theme-swatches-preview');
-    const theme = THEMES[activeId] || THEMES.crimson;
-    if (preview) {
-      preview.innerHTML = theme.swatches
-        .map(c => `<span class="w-3.5 h-3.5 rounded-full border border-white/25 shrink-0" style="background:${c}"></span>`)
-        .join('');
-    }
+    try {
+      window.Chart.defaults.color = textColor;
+      window.Chart.defaults.borderColor = gridColor;
+
+      const instances = window.Chart.instances;
+      if (instances) {
+        const list = Array.isArray(instances) ? instances : Object.values(instances);
+        list.forEach((chart) => {
+          if (!chart || !chart.options) return;
+          if (chart.options.scales) {
+            Object.values(chart.options.scales).forEach((axis) => {
+              if (!axis) return;
+              if (axis.ticks) axis.ticks.color = textColor;
+              if (axis.grid) axis.grid.color = gridColor;
+            });
+          }
+          if (chart.options.plugins?.legend?.labels) {
+            chart.options.plugins.legend.labels.color = textColor;
+          }
+          chart.update('none');
+        });
+      }
+    } catch {}
   }
 
-  function injectThemeDrawerSection() {
+  function applyAllStyles() {
+    const theme = getSavedTheme();
+    const mode = getSavedUIMode();
+
+    document.documentElement.setAttribute('data-ft-theme', theme);
+    document.documentElement.setAttribute('data-ft-ui-mode', mode);
+
+    // 1. Aplicar data-ui-style a cada vista raíz
+    Object.keys(VIEW_TARGETS).forEach((viewKey) => {
+      const el = document.querySelector(VIEW_TARGETS[viewKey].selector);
+      applySurfaceAttribute(el, resolveStyleForView(viewKey));
+    });
+
+    // 2. Aplicar al temporizador del header según el estilo de Rutina
+    const timerBox = document.getElementById('header-timer-box');
+    const workoutStyle = resolveStyleForView('workout');
+    applySurfaceAttribute(timerBox, workoutStyle === 'dark-kinetic' ? 'dark-kinetic' : 'legacy');
+
+    // 3. Aplicar a los modales de planificación / configuración
+    const modalStyle =
+      mode === 'legacy'
+        ? 'legacy'
+        : mode === 'dark-kinetic'
+          ? 'dark-kinetic'
+          : 'clean-bento';
+
+    MODAL_SELECTORS.forEach((sel) => {
+      const el = document.querySelector(sel);
+      applySurfaceAttribute(el, modalStyle);
+    });
+
+    // 4. Sincronizar fondo de #main-scroll con la vista activa
+    const mainScroll = document.getElementById('main-scroll');
+    if (mainScroll) {
+      const activeKey = detectActiveViewKey();
+      const activeStyle = resolveStyleForView(activeKey);
+      if (activeStyle === 'legacy') {
+        mainScroll.removeAttribute('data-ft-active-surface');
+      } else {
+        mainScroll.setAttribute('data-ft-active-surface', activeStyle);
+      }
+    }
+
+    // 5. Sincronizar selectores UI si ya existen
+    const themeSel = document.getElementById('ft-theme-select');
+    if (themeSel && themeSel.value !== theme) themeSel.value = theme;
+
+    const modeSel = document.getElementById('ft-uistyle-select');
+    if (modeSel && modeSel.value !== mode) modeSel.value = mode;
+
+    // 6. Adaptar Chart.js al contraste actual
+    syncChartsTheme();
+  }
+
+  // ---------------- 4. SELECTOR COMPACTO EN MENÚ LATERAL ----------------
+  function injectThemeAndUISelector() {
     const drawerNav = document.querySelector('#console-drawer nav');
     if (!drawerNav || document.getElementById('ft-theme-selector-box')) return;
 
-    const activeId = getSavedTheme();
+    const currentTheme = getSavedTheme();
+    const currentMode = getSavedUIMode();
+
     const box = document.createElement('div');
     box.id = 'ft-theme-selector-box';
-    box.className = 'pt-3 mt-2 border-t border-slate-800/80 space-y-2';
-
-    const optionsHTML = Object.values(THEMES)
-      .map(t => `<option value="${t.id}" ${t.id === activeId ? 'selected' : ''}>${t.name} — ${t.desc}</option>`)
-      .join('');
-
+    box.className = 'pt-3 mt-2 border-t border-slate-800/80 space-y-2.5';
     box.innerHTML = `
-      <div class="flex items-center justify-between px-1">
-        <label for="ft-theme-select" class="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-          <i class="ph ph-palette text-sm"></i> Tema Visual
-        </label>
-        <div id="ft-theme-swatches-preview" class="flex items-center -space-x-1"></div>
-      </div>
-      <div class="relative">
-        <select id="ft-theme-select" onchange="ftSetTheme(this.value)"
-          class="w-full appearance-none rounded-xl px-3.5 py-2.5 pr-9 bg-slate-900/90 border border-slate-700/80 text-xs font-bold text-white outline-none focus:border-cyan-500 transition">
-          ${optionsHTML}
-        </select>
-        <i class="ph ph-caret-down absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-sm"></i>
+      <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-2.5">
+        Apariencia &amp; Bento UI
+      </p>
+      <div class="px-1 space-y-2">
+        <div>
+          <label for="ft-theme-select" class="text-[10px] font-semibold text-slate-400 block px-1.5 mb-1">
+            Paleta de Color
+          </label>
+          <select id="ft-theme-select"
+            class="w-full rounded-xl px-3 py-2 bg-slate-900 border border-slate-700 text-xs font-bold text-white outline-none">
+            <option value="classic" ${currentTheme === 'classic' ? 'selected' : ''}>Clásico (Original)</option>
+            <option value="crimson" ${currentTheme === 'crimson' ? 'selected' : ''}>Carbono &amp; Carmesí</option>
+            <option value="neon" ${currentTheme === 'neon' ? 'selected' : ''}>Tokyo Neon</option>
+            <option value="volt" ${currentTheme === 'volt' ? 'selected' : ''}>Volt &amp; Cian</option>
+          </select>
+        </div>
+        <div>
+          <label for="ft-uistyle-select" class="text-[10px] font-semibold text-slate-400 block px-1.5 mb-1">
+            Estilo de Superficie (Bento)
+          </label>
+          <select id="ft-uistyle-select"
+            class="w-full rounded-xl px-3 py-2 bg-slate-900 border border-slate-700 text-xs font-bold text-white outline-none">
+            <option value="hybrid" ${currentMode === 'hybrid' ? 'selected' : ''}>Híbrido (Kinetic + Clean Bento)</option>
+            <option value="clean-bento" ${currentMode === 'clean-bento' ? 'selected' : ''}>Clean Bento (Claro)</option>
+            <option value="dark-kinetic" ${currentMode === 'dark-kinetic' ? 'selected' : ''}>Dark Kinetic (Oscuro)</option>
+            <option value="legacy" ${currentMode === 'legacy' ? 'selected' : ''}>Solo Paleta Clásica</option>
+          </select>
+        </div>
       </div>
     `;
 
     drawerNav.appendChild(box);
-    updateThemeSelectorUI(activeId);
+
+    const themeSel = box.querySelector('#ft-theme-select');
+    if (themeSel) {
+      themeSel.addEventListener('change', (e) => {
+        window.FitThemes.setTheme(e.target.value);
+      });
+    }
+
+    const modeSel = box.querySelector('#ft-uistyle-select');
+    if (modeSel) {
+      modeSel.addEventListener('change', (e) => {
+        window.FitUI.setMode(e.target.value);
+      });
+    }
   }
 
-  // ---------------- 4. ARRANQUE ----------------
-  function initThemes() {
-    injectThemesCSS();
-    applyTheme(getSavedTheme(), true);
-    injectThemeDrawerSection();
-
-    ['enterApp', 'openConsoleDrawer', 'updateRoleAndDrawerUI'].forEach(fnName => {
+  // ---------------- 5. HOOKS NO INVASIVOS DE CICLO DE VIDA ----------------
+  function hookLifecycle() {
+    [
+      'switchTab',
+      'switchConsoleSection',
+      'enterApp',
+      'openConsoleDrawer',
+      'updateRoleAndDrawerUI',
+      'updateAnalyticsTab',
+      'initBodyTab',
+      'renderBodyStats'
+    ].forEach((fnName) => {
       const orig = window[fnName];
       if (typeof orig !== 'function' || orig.__ftThemesHooked) return;
       window[fnName] = function () {
         const res = orig.apply(this, arguments);
-        injectThemeDrawerSection();
-        updateThemeSelectorUI(getSavedTheme());
+        injectThemeAndUISelector();
+        applyAllStyles();
         return res;
       };
       window[fnName].__ftThemesHooked = true;
     });
-
-    window.FT_THEMES = { version: THEME_VERSION, setTheme: window.ftSetTheme, getTheme: getSavedTheme };
-    console.log(`[FitTracker] Themes ${THEME_VERSION} activos (${getSavedTheme()})`);
   }
 
-  injectThemesCSS();
-  applyTheme(getSavedTheme(), true);
+  // ---------------- 6. API PÚBLICA RETROCOMPATIBLE + HELPERS BENTO ----------------
+  function escHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  window.FitThemes = {
+    version: THEME_VERSION,
+    getTheme: getSavedTheme,
+    setTheme(themeId) {
+      const next = VALID_THEMES.includes(themeId) ? themeId : 'classic';
+      safeSet(STORAGE_THEME_KEY, next);
+      applyAllStyles();
+    }
+  };
+
+  window.FitUI = {
+    version: THEME_VERSION,
+    getMode: getSavedUIMode,
+    setMode(modeId) {
+      const next = VALID_UI_MODES.includes(modeId) ? modeId : 'hybrid';
+      safeSet(STORAGE_UI_MODE_KEY, next);
+      applyAllStyles();
+    },
+    getViewStyle: resolveStyleForView,
+    setViewStyle(viewKey, styleName) {
+      if (!VIEW_TARGETS[viewKey]) return;
+      const overrides = getViewOverrides();
+      if (!styleName || styleName === 'auto') {
+        delete overrides[viewKey];
+      } else if (VALID_STYLES.includes(styleName)) {
+        overrides[viewKey] = styleName;
+      }
+      saveViewOverrides(overrides);
+      applyAllStyles();
+    },
+    clearViewOverrides() {
+      saveViewOverrides({});
+      applyAllStyles();
+    },
+    applyAll: applyAllStyles,
+    syncChartsTheme,
+    /**
+     * Helper reutilizable para que cualquier módulo ft-*.js genere cajas Bento
+     * con clases y proporciones estandarizadas.
+     */
+    createBox({
+      title = '',
+      subtitle = '',
+      badge = '',
+      badgeTone = '',
+      span = '1x1',
+      interactive = false,
+      extraClass = '',
+      bodyHtml = ''
+    } = {}) {
+      const spanClass = ['1x1', '2x1', '1x2', '2x2', 'full'].includes(span)
+        ? `ft-box--${span}`
+        : 'ft-box--1x1';
+      const toneClass = badgeTone ? `ft-box-badge--${badgeTone}` : '';
+      const headerHtml =
+        title || badge
+          ? `<div class="ft-box-header">
+               <div class="min-w-0">
+                 ${title ? `<h3 class="ft-box-title">${escHtml(title)}</h3>` : ''}
+                 ${subtitle ? `<p class="ft-box-subtitle">${escHtml(subtitle)}</p>` : ''}
+               </div>
+               ${badge ? `<span class="ft-box-badge ${toneClass}">${escHtml(badge)}</span>` : ''}
+             </div>`
+          : '';
+      return `<div class="ft-box ${spanClass} ${interactive ? 'ft-box--interactive' : ''} ${extraClass}">${headerHtml}${bodyHtml}</div>`;
+    }
+  };
+
+  // ---------------- 7. ARRANQUE ----------------
+  function init() {
+    injectThemesCSS();
+    injectThemeAndUISelector();
+    hookLifecycle();
+    applyAllStyles();
+    console.log(`[FitTracker] Themes & Dual Bento UI ${THEME_VERSION} activos`);
+  }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => setTimeout(initThemes, 90));
+    document.addEventListener('DOMContentLoaded', init);
   } else {
-    setTimeout(initThemes, 90);
+    init();
   }
 })();

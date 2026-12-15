@@ -1,8 +1,9 @@
-const CACHE_NAME = 'fittracker-v3.3.0';
+const CACHE_NAME = 'fittracker-v3.4.1';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './ft-bento-ui.css',
   './ft-config.js',
   './ft-sync.js',
   './ft-upgrades.js',

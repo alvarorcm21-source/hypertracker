@@ -1,0 +1,524 @@
+/* =====================================================================
+FITTRACKER — DUAL BENTO UI LAYER (v3.4.0)
+Estilos encapsulados por atributo [data-ui-style]:
+1. data-ui-style="clean-bento"  -> Claro, minimalista, alta legibilidad
+2. data-ui-style="dark-kinetic" -> Oscuro, glassmorphism, acentos neón
+
+Compatible con ft-themes.js (crimson, neon, volt, classic) y con todos
+los módulos ft-*.js sin alterar lógica ni estructura DOM existente.
+===================================================================== */
+
+/* ---------------------------------------------------------------------
+
+TOKENS POR DEFECTO (FALLBACK PARA TEMAS LEGACY SIN data-ui-style)
+--------------------------------------------------------------------- */
+:root {
+--ui-bg-canvas: var(--ft-bg-base, #0b1120);
+--box-bg: var(--ft-bg-surface, #131c2e);
+--box-bg-subtle: var(--ft-bg-elevated, rgba(15, 23, 42, 0.85));
+--box-bg-input: var(--ft-bg-input, #0f172a);
+--box-border: var(--ft-border, rgba(148, 163, 184, 0.18));
+--box-border-strong: var(--ft-border-strong, rgba(59, 130, 246, 0.4));
+--box-radius: 1.5rem;
+--box-radius-sm: 1rem;
+--box-shadow: var(--ft-card-shadow, 0 10px 25px -12px rgba(0, 0, 0, 0.45));
+--box-shadow-hover: 0 14px 32px -12px rgba(0, 0, 0, 0.55);
+--text-primary: #f8fafc;
+--text-secondary: #94a3b8;
+--text-muted: #64748b;
+--accent: var(--ft-accent, #3b82f6);
+--accent-soft: var(--ft-accent-soft, rgba(59, 130, 246, 0.16));
+--accent-border: var(--ft-accent-border, rgba(59, 130, 246, 0.35));
+--accent-fg: var(--ft-accent-fg, #ffffff);
+--accent-mint: #10b981;
+--accent-mint-soft: rgba(16, 185, 129, 0.15);
+--accent-amber: #f59e0b;
+--accent-amber-soft: rgba(245, 158, 11, 0.15);
+--accent-rose: #f43f5e;
+--accent-rose-soft: rgba(244, 63, 94, 0.15);
+--accent-violet: #8b5cf6;
+--accent-violet-soft: rgba(139, 92, 246, 0.16);
+}
+
+/* ---------------------------------------------------------------------
+2. ESTILO 1: CLEAN BENTO UI (SCOPE: [data-ui-style="clean-bento"])
+--------------------------------------------------------------------- */
+[data-ui-style="clean-bento"] {
+--ui-bg-canvas: #f5f5f7;
+--box-bg: #ffffff;
+--box-bg-subtle: #f8fafc;
+--box-bg-input: #f1f5f9;
+--box-border: #e2e8f0;
+--box-border-strong: #cbd5e1;
+--box-radius: 1.5rem;
+--box-radius-sm: 1rem;
+--box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
+--box-shadow-hover: 0 14px 30px -8px rgba(15, 23, 42, 0.09), 0 4px 10px -2px rgba(15, 23, 42, 0.04);
+--text-primary: #0f172a;
+--text-secondary: #475569;
+--text-muted: #64748b;
+--accent: #2563eb;
+--accent-soft: #eff6ff;
+--accent-border: rgba(37, 99, 235, 0.25);
+--accent-fg: #ffffff;
+--accent-mint: #059669;
+--accent-mint-soft: #ecfdf5;
+--accent-amber: #d97706;
+--accent-amber-soft: #fffbeb;
+--accent-rose: #e11d48;
+--accent-rose-soft: #fff1f2;
+--accent-violet: #7c3aed;
+--accent-violet-soft: #f5f3ff;
+
+background-color: var(--ui-bg-canvas);
+color: var(--text-primary);
+color-scheme: light;
+transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* ---------------------------------------------------------------------
+3. ESTILO 2: DARK KINETIC BENTO UI (SCOPE: [data-ui-style="dark-kinetic"])
+--------------------------------------------------------------------- */
+[data-ui-style="dark-kinetic"] {
+--ui-bg-canvas: #09090b;
+--box-bg: rgba(24, 24, 27, 0.72);
+--box-bg-subtle: rgba(15, 18, 28, 0.8);
+--box-bg-input: rgba(9, 9, 11, 0.86);
+--box-border: rgba(255, 255, 255, 0.1);
+--box-border-strong: rgba(34, 211, 238, 0.36);
+--box-radius: 1.5rem;
+--box-radius-sm: 1rem;
+--box-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.65);
+--box-shadow-hover: 0 18px 42px -10px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(34, 211, 238, 0.28);
+--text-primary: #f8fafc;
+--text-secondary: #a1a1aa;
+--text-muted: #71717a;
+--accent: #22d3ee;
+--accent-soft: rgba(34, 211, 238, 0.14);
+--accent-border: rgba(34, 211, 238, 0.35);
+--accent-fg: #09090b;
+--accent-mint: #34d399;
+--accent-mint-soft: rgba(16, 185, 129, 0.15);
+--accent-amber: #fbbf24;
+--accent-amber-soft: rgba(245, 158, 11, 0.15);
+--accent-rose: #fb7185;
+--accent-rose-soft: rgba(244, 63, 94, 0.15);
+--accent-violet: #a78bfa;
+--accent-violet-soft: rgba(139, 92, 246, 0.16);
+
+background-color: var(--ui-bg-canvas);
+background-image:
+radial-gradient(circle at 85% 0%, rgba(139, 92, 246, 0.12), transparent 42%),
+radial-gradient(circle at 12% 18%, rgba(34, 211, 238, 0.08), transparent 38%),
+radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+background-size: 100% 100%, 100% 100%, 22px 22px;
+color: var(--text-primary);
+color-scheme: dark;
+transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* ---------------------------------------------------------------------
+4. HELPERS REUTILIZABLES DE LAYOUT BENTO / BOX
+Cualquier módulo ft-*.js puede usar estas clases al renderizar
+secciones, tarjetas, KPIs, controles o listas.
+--------------------------------------------------------------------- */
+.ft-bento-grid {
+display: grid;
+grid-template-columns: minmax(0, 1fr);
+grid-auto-flow: dense;
+gap: 0.875rem;
+}
+
+.ft-bento-grid--compact {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+grid-auto-flow: dense;
+gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+.ft-bento-grid {
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 1rem;
+}
+.ft-bento-grid--compact {
+grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ft-box--2x1,
+.ft-box--2x2,
+.ft-box--full {
+grid-column: span 2 / span 2;
+}
+.ft-box--1x2,
+.ft-box--2x2 {
+grid-row: span 2 / span 2;
+}
+}
+
+@media (min-width: 1024px) {
+.ft-bento-grid--4col {
+grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ft-bento-grid--4col .ft-box--full {
+grid-column: 1 / -1;
+}
+}
+
+.ft-box {
+position: relative;
+background: var(--box-bg);
+border: 1px solid var(--box-border);
+border-radius: var(--box-radius);
+box-shadow: var(--box-shadow);
+color: var(--text-primary);
+padding: 1rem;
+transition:
+transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+box-shadow 0.22s ease,
+border-color 0.22s ease,
+background-color 0.22s ease;
+}
+
+.ft-box--compact {
+padding: 0.75rem;
+border-radius: var(--box-radius-sm);
+}
+
+.ft-box--subtle {
+background: var(--box-bg-subtle);
+box-shadow: none;
+}
+
+[data-ui-style="dark-kinetic"] .ft-box {
+backdrop-filter: blur(10px);
+-webkit-backdrop-filter: blur(10px);
+}
+
+.ft-box--interactive {
+cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+.ft-box--interactive:hover {
+transform: translateY(-2px);
+box-shadow: var(--box-shadow-hover);
+border-color: var(--box-border-strong);
+}
+}
+
+.ft-box--interactive:active {
+transform: scale(0.985);
+}
+
+.ft-box-header {
+display: flex;
+align-items: flex-start;
+justify-content: space-between;
+gap: 0.75rem;
+margin-bottom: 0.75rem;
+}
+
+.ft-box-title {
+font-size: 0.9375rem;
+font-weight: 800;
+letter-spacing: -0.01em;
+color: var(--text-primary);
+line-height: 1.25;
+}
+
+.ft-box-subtitle {
+font-size: 0.75rem;
+color: var(--text-secondary);
+line-height: 1.35;
+}
+
+.ft-box-kpi {
+font-size: 1.5rem;
+font-weight: 800;
+letter-spacing: -0.02em;
+font-variant-numeric: tabular-nums;
+color: var(--text-primary);
+line-height: 1.1;
+}
+
+.ft-box-badge {
+display: inline-flex;
+align-items: center;
+gap: 0.25rem;
+padding: 0.2rem 0.55rem;
+border-radius: 9999px;
+font-size: 0.6875rem;
+font-weight: 700;
+background: var(--accent-soft);
+color: var(--accent);
+border: 1px solid var(--accent-border);
+font-variant-numeric: tabular-nums;
+}
+
+.ft-box-badge--mint {
+background: var(--accent-mint-soft);
+color: var(--accent-mint);
+border-color: transparent;
+}
+
+.ft-box-badge--amber {
+background: var(--accent-amber-soft);
+color: var(--accent-amber);
+border-color: transparent;
+}
+
+.ft-box-badge--rose {
+background: var(--accent-rose-soft);
+color: var(--accent-rose);
+border-color: transparent;
+}
+
+.ft-box-badge--violet {
+background: var(--accent-violet-soft);
+color: var(--accent-violet);
+border-color: transparent;
+}
+
+.ft-box-divider {
+border-top: 1px solid var(--box-border);
+margin-top: 0.75rem;
+padding-top: 0.75rem;
+}
+
+/* ---------------------------------------------------------------------
+5. ADAPTACIÓN SEGURA DE VISTAS EXISTENTES -> CLEAN BENTO (CLARO)
+Aplica SOLO dentro de contenedores con [data-ui-style="clean-bento"]
+sin modificar clases ni DOM de los módulos ft-*.js.
+--------------------------------------------------------------------- */
+#main-scroll[data-ft-active-surface="clean-bento"] {
+background-color: #f5f5f7 !important;
+background-image: none !important;
+}
+
+[data-ui-style="clean-bento"] .bg-[#131c2e],
+[data-ui-style="clean-bento"] .bg-[#0f172a],
+[data-ui-style="clean-bento"] .bg-[#0d1424],
+[data-ui-style="clean-bento"] .bg-[#0b1222],
+[data-ui-style="clean-bento"] .bg-slate-900,
+[data-ui-style="clean-bento"] .bg-slate-900/90,
+[data-ui-style="clean-bento"] .bg-slate-900/80,
+[data-ui-style="clean-bento"] .bg-slate-900/70 {
+background-color: var(--box-bg) !important;
+background-image: none !important;
+border-color: var(--box-border) !important;
+box-shadow: var(--box-shadow);
+}
+
+[data-ui-style="clean-bento"] .bg-slate-950,
+[data-ui-style="clean-bento"] .bg-slate-950/70,
+[data-ui-style="clean-bento"] .bg-slate-800,
+[data-ui-style="clean-bento"] .bg-slate-800/90,
+[data-ui-style="clean-bento"] .bg-slate-800/70 {
+background-color: var(--box-bg-subtle) !important;
+border-color: var(--box-border) !important;
+}
+
+[data-ui-style="clean-bento"] .border-slate-800,
+[data-ui-style="clean-bento"] .border-slate-800/80,
+[data-ui-style="clean-bento"] .border-slate-800/90,
+[data-ui-style="clean-bento"] .border-slate-700,
+[data-ui-style="clean-bento"] .border-slate-700/80,
+[data-ui-style="clean-bento"] .border-slate-700/70,
+[data-ui-style="clean-bento"] .border-slate-700/60 {
+border-color: var(--box-border) !important;
+}
+
+/* Remapeo tipográfico con protección de botones con fondo sólido /
+[data-ui-style="clean-bento"] .text-white:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-purple-600):not(.bg-rose-600):not(.bg-cyan-600):not(.bg-accent-600):not([class="from-"]),
+[data-ui-style="clean-bento"] .text-slate-100:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-purple-600):not(.bg-accent-600):not([class*="from-"]),
+[data-ui-style="clean-bento"] .text-slate-200:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-purple-600):not(.bg-accent-600):not([class*="from-"]) {
+color: var(--text-primary) !important;
+}
+
+[data-ui-style="clean-bento"] .text-slate-300:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-purple-600):not([class*="from-"]),
+[data-ui-style="clean-bento"] .text-slate-400:not(.bg-blue-600):not(.bg-emerald-600):not(.bg-purple-600):not([class*="from-"]) {
+color: var(--text-secondary) !important;
+}
+
+[data-ui-style="clean-bento"] .text-slate-500 {
+color: var(--text-muted) !important;
+}
+
+/* Contraste legible para etiquetas de acento sobre fondo blanco */
+[data-ui-style="clean-bento"] .text-emerald-300,
+[data-ui-style="clean-bento"] .text-emerald-400 {
+color: #047857 !important;
+}
+
+[data-ui-style="clean-bento"] .text-cyan-200,
+[data-ui-style="clean-bento"] .text-cyan-300,
+[data-ui-style="clean-bento"] .text-cyan-400 {
+color: #0e7490 !important;
+}
+
+[data-ui-style="clean-bento"] .text-blue-300,
+[data-ui-style="clean-bento"] .text-blue-400 {
+color: #1d4ed8 !important;
+}
+
+[data-ui-style="clean-bento"] .text-purple-200,
+[data-ui-style="clean-bento"] .text-purple-300,
+[data-ui-style="clean-bento"] .text-purple-400 {
+color: #6d28d9 !important;
+}
+
+[data-ui-style="clean-bento"] .text-amber-200,
+[data-ui-style="clean-bento"] .text-amber-300,
+[data-ui-style="clean-bento"] .text-amber-400 {
+color: #b45309 !important;
+}
+
+[data-ui-style="clean-bento"] .text-rose-200,
+[data-ui-style="clean-bento"] .text-rose-300,
+[data-ui-style="clean-bento"] .text-rose-400 {
+color: #be123c !important;
+}
+
+/* Inputs, selects y controles táctiles en modo Clean Bento */
+[data-ui-style="clean-bento"] input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+[data-ui-style="clean-bento"] select,
+[data-ui-style="clean-bento"] textarea {
+background-color: var(--box-bg-input) !important;
+border-color: var(--box-border-strong) !important;
+color: var(--text-primary) !important;
+}
+
+[data-ui-style="clean-bento"] input::placeholder,
+[data-ui-style="clean-bento"] textarea::placeholder {
+color: #94a3b8 !important;
+}
+
+/* Distribución Bento automática no invasiva en Progreso 360° (tablet/desktop) */
+@media (min-width: 768px) {
+[data-ui-style="clean-bento"] #ft-progress360-container {
+display: grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 1rem;
+align-items: start;
+}
+[data-ui-style="clean-bento"] #ft-progress360-container > div {
+margin-top: 0 !important;
+}
+[data-ui-style="clean-bento"] #ft-progress360-container > div:first-child {
+grid-column: span 2 / span 2;
+}
+}
+
+/* ---------------------------------------------------------------------
+6. ADAPTACIÓN SEGURA DE VISTAS EXISTENTES -> DARK KINETIC BENTO
+Glassmorphism controlado solo en tarjetas de primer nivel para
+mantener 60fps en dispositivos móviles.
+--------------------------------------------------------------------- */
+#main-scroll[data-ft-active-surface="dark-kinetic"] {
+background-color: #09090b !important;
+}
+
+[data-ui-style="dark-kinetic"] .rounded-3xl:not(.ft-card-amber):not(.ft-card-neon-green),
+[data-ui-style="dark-kinetic"] #exercise-stepper,
+[data-ui-style="dark-kinetic"]#header-timer-box {
+background-color: var(--box-bg) !important;
+border-color: var(--box-border) !important;
+box-shadow: var(--box-shadow);
+backdrop-filter: blur(10px);
+-webkit-backdrop-filter: blur(10px);
+}
+
+/* Realce sutil manteniendo intacta la paleta ámbar/verde neón de ft-extras.js */
+[data-ui-style="dark-kinetic"] .ft-card-amber {
+box-shadow: 0 14px 36px -14px rgba(245, 158, 11, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-ui-style="dark-kinetic"] .ft-card-neon-green {
+box-shadow: 0 14px 36px -14px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+[data-ui-style="dark-kinetic"] .rounded-3xl:not(.ft-card-amber):not(.ft-card-neon-green):hover {
+border-color: var(--box-border-strong) !important;
+}
+}
+
+/* Cifras tabulares limpias en ambos estilos Bento */
+[data-ui-style] #timer-display,
+[data-ui-style] #body-kpis,
+[data-ui-style] #stepper-counter {
+font-variant-numeric: tabular-nums;
+}
+/* =====================================================================
+   FIX DE CONTRASTE PARA MODO CLARO (CLEAN BENTO) EN TODOS LOS TEMAS
+===================================================================== */
+[data-ui-style="clean-bento"] .text-cyan-200,
+[data-ui-style="clean-bento"] .text-cyan-300,
+[data-ui-style="clean-bento"] .text-cyan-400 {
+  color: #0369a1 !important; /* Cian/azul profundo legible */
+}
+
+[data-ui-style="clean-bento"] .text-purple-200,
+[data-ui-style="clean-bento"] .text-purple-300,
+[data-ui-style="clean-bento"] .text-purple-400 {
+  color: #6d28d9 !important; /* Violeta oscuro */
+}
+
+[data-ui-style="clean-bento"] .text-indigo-200,
+[data-ui-style="clean-bento"] .text-indigo-300,
+[data-ui-style="clean-bento"] .text-indigo-400 {
+  color: #4338ca !important; /* Índigo oscuro */
+}
+
+[data-ui-style="clean-bento"] .text-rose-200,
+[data-ui-style="clean-bento"] .text-rose-300,
+[data-ui-style="clean-bento"] .text-red-300,
+[data-ui-style="clean-bento"] .text-red-400 {
+  color: #be123c !important; /* Rojo/rosa fuerte */
+}
+
+[data-ui-style="clean-bento"] .text-emerald-200,
+[data-ui-style="clean-bento"] .text-emerald-300,
+[data-ui-style="clean-bento"] .text-emerald-400 {
+  color: #047857 !important; /* Esmeralda oscuro */
+}
+
+[data-ui-style="clean-bento"] .text-amber-200,
+[data-ui-style="clean-bento"] .text-amber-300,
+[data-ui-style="clean-bento"] .text-amber-400 {
+  color: #b45309 !important; /* Ámbar oscuro */
+}
+
+/* Dock de controles y filas de series más limpias en Clean Bento */
+[data-ui-style="clean-bento"] [data-ft-controls-bar="1"] {
+  background: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+}
+
+[data-ui-style="clean-bento"] .bg-zinc-950\/60,
+[data-ui-style="clean-bento"] .bg-slate-900\/60,
+[data-ui-style="clean-bento"] .bg-slate-900\/80 {
+  background-color: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+/* Fix de desborde y fondo claro para Fotos de Progreso en Clean Bento */
+[data-ui-style="clean-bento"] #p360-photo-file {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  background-color: #f8fafc !important;
+  color: #475569 !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 0.75rem !important;
+  padding: 0.35rem !important;
+}
+
+[data-ui-style="clean-bento"] #p360-photo-file::file-selector-button {
+  background-color: #f3e8ff !important;
+  color: #6d28d9 !important;
+  border: 1px solid #e9d5ff !important;
+  border-radius: 0.6rem !important;
+  padding: 0.35rem 0.75rem !important;
+  font-weight: 700 !important;
+  cursor: pointer;
+}

@@ -1,11 +1,11 @@
 /* =====================================================================
-   FITTRACKER CONTROLS — v2.5.3
+   FITTRACKER CONTROLS — v2.5.3 (UI Migrada a Dark Kinetic Bento)
    1. Bloqueo de registro en fechas distintas a "Hoy" (con Analíticas activas)
    2. Swapper completo con toda la Guía Nippard (sin botón duplicado)
    3. Sustraer cualquier ejercicio del día (semanal o permanente)
    4. Mover ejercicios con desplazamiento en cadena
    5. Parche anti-autocompletado de tarjetas + sync completo con Ariel y v21
-===================================================================== */
+   ===================================================================== */
 (function () {
   'use strict';
 
@@ -32,7 +32,7 @@
     if (typeof window.showToast === 'function') {
       window.showToast(msg, isError);
     } else {
-      alert(msg);
+      console.warn('[FitTracker Controls]', msg);
     }
   }
 
@@ -106,7 +106,7 @@
     if (typeof window.resolveWeekSchedule === 'function' && typeof activeDayIndex !== 'undefined') {
       const sched = window.resolveWeekSchedule(getPid());
       const days = Array.isArray(sched) ? sched : (Array.isArray(sched?.days) ? sched.days : []);
-      const found = days.find(d => d && d.dayIndex === activeDayIndex);
+      const found = days.find((d) => d && d.dayIndex === activeDayIndex);
       if (found) return found;
     }
     return null;
@@ -117,9 +117,9 @@
     if (!dayInfo) return [];
     if (dayInfo.templateId && typeof window.getDayItemsByTemplate === 'function') {
       const list = window.getDayItemsByTemplate(getPid(), dayInfo.templateId);
-      if (Array.isArray(list)) return list.map(it => ({ ...it }));
+      if (Array.isArray(list)) return list.map((it) => ({ ...it }));
     }
-    return Array.isArray(dayInfo.items) ? dayInfo.items.map(it => ({ ...it })) : [];
+    return Array.isArray(dayInfo.items) ? dayInfo.items.map((it) => ({ ...it })) : [];
   }
 
   function saveItemsForDay(templateId, newItems, onlyThisWeek) {
@@ -251,7 +251,7 @@
   }
 
   function hookVersionLabelSync() {
-    ['enterApp', 'adminSwitchViewingProfile', 'updateRoleAndDrawerUI', 'openConsoleDrawer'].forEach(fnName => {
+    ['enterApp', 'adminSwitchViewingProfile', 'updateRoleAndDrawerUI', 'openConsoleDrawer'].forEach((fnName) => {
       const orig = window[fnName];
       if (typeof orig !== 'function' || orig.__ftVerHooked) return;
       window[fnName] = function () {
@@ -317,7 +317,7 @@
     if (!nippardExerciseDB[detected]) detected = muscles[0] || '';
 
     muscleSel.innerHTML = muscles
-      .map(m => `<option value="${escAttr(m)}" ${m === detected ? 'selected' : ''}>${escHtml(m)}</option>`)
+      .map((m) => `<option value="${escAttr(m)}" ${m === detected ? 'selected' : ''}>${escHtml(m)}</option>`)
       .join('');
 
     window.ftPopulateFullSwapExercises(detected, currentName);
@@ -330,7 +330,10 @@
     if (!exSel || typeof nippardExerciseDB === 'undefined') return;
     const list = nippardExerciseDB[muscle] || [];
     exSel.innerHTML = list
-      .map(opt => `<option value="${escAttr(opt.name)}" ${opt.name === currentName ? 'selected' : ''}>[${opt.tier || 'A'}-Tier] ${escHtml(opt.name)}</option>`)
+      .map(
+        (opt) =>
+          `<option value="${escAttr(opt.name)}" ${opt.name === currentName ? 'selected' : ''}>[${opt.tier || 'A'}-Tier] ${escHtml(opt.name)}</option>`
+      )
       .join('');
   };
 
@@ -391,7 +394,7 @@
       return;
     }
 
-    const filtered = items.filter(it => String(it.id) !== String(slotId));
+    const filtered = items.filter((it) => String(it.id) !== String(slotId));
     if (filtered.length === items.length) {
       notify('No se encontró ese ejercicio en la lista actual', true);
       window.ftCloseModal('ft-remove-modal');
@@ -420,7 +423,7 @@
     if (!modal || !selectEl) return;
 
     const items = getItemsForCurrentDay();
-    const fromIdx = items.findIndex(it => String(it.id) === String(slotId));
+    const fromIdx = items.findIndex((it) => String(it.id) === String(slotId));
     if (fromIdx === -1) {
       notify('No se pudo ubicar este ejercicio para moverlo', true);
       return;
@@ -436,13 +439,15 @@
     if (posEl) posEl.innerText = `#${fromIdx + 1}`;
     if (weekCheck) weekCheck.checked = true;
 
-    selectEl.innerHTML = items.map((it, idx) => {
-      const label = it.isSuperset
-        ? (it.title || 'Super Serie')
-        : (typeof getActiveExerciseName === 'function' ? getActiveExerciseName(it) : it.name);
-      const isSame = idx === fromIdx;
-      return `<option value="${idx}" ${isSame ? 'selected' : ''}>Puesto #${idx + 1} — ${escHtml(label)}${isSame ? ' (actual)' : ''}</option>`;
-    }).join('');
+    selectEl.innerHTML = items
+      .map((it, idx) => {
+        const label = it.isSuperset
+          ? (it.title || 'Super Serie')
+          : (typeof getActiveExerciseName === 'function' ? getActiveExerciseName(it) : it.name);
+        const isSame = idx === fromIdx;
+        return `<option value="${idx}" ${isSame ? 'selected' : ''}>Puesto #${idx + 1} — ${escHtml(label)}${isSame ? ' (actual)' : ''}</option>`;
+      })
+      .join('');
 
     modal.classList.remove('hidden');
     modal.classList.add('flex');
@@ -498,111 +503,172 @@
     m.classList.remove('flex');
   };
 
-  // ---------------- MODALES HTML INYECTADOS ----------------
+  // ---------------- MODALES HTML (DARK KINETIC BENTO UI) ----------------
   function ensureModals() {
     if (document.getElementById('ft-move-modal')) return;
 
     const wrap = document.createElement('div');
     wrap.innerHTML = `
-      <!-- Modal: Mover Ejercicio -->
-      <div id="ft-move-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[90] hidden items-end sm:items-center justify-center p-4">
-        <div class="bg-[#131c2e] w-full max-w-md rounded-3xl p-5 border border-slate-800 shadow-2xl space-y-4">
-          <div class="flex items-center justify-between">
+      <!-- Modal: Mover Ejercicio (Dark Kinetic Bento) -->
+      <div id="ft-move-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-[90] hidden items-end sm:items-center justify-center p-4">
+        <div data-ui-style="dark-kinetic" class="ft-box w-full max-w-md rounded-3xl p-5 bg-zinc-950/90 border border-white/10 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85)] space-y-3.5">
+          <!-- Header -->
+          <div class="flex items-start justify-between gap-3">
             <div>
-              <span class="text-[10px] font-bold uppercase tracking-wider text-cyan-400">Reordenar Rutina</span>
-              <h3 class="text-base font-extrabold text-white">Mover ejercicio</h3>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-300">
+                <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+                Reordenar Rutina
+              </span>
+              <h3 class="text-base font-extrabold text-white mt-1.5 tracking-tight">Mover ejercicio</h3>
             </div>
-            <button type="button" onclick="ftCloseModal('ft-move-modal')" class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+            <button type="button" onclick="ftCloseModal('ft-move-modal')" aria-label="Cerrar"
+              class="w-8 h-8 rounded-full bg-zinc-900/90 border border-white/10 text-zinc-400 hover:text-white hover:border-white/25 flex items-center justify-center transition">
               <i class="ph ph-x font-bold"></i>
             </button>
           </div>
 
-          <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300">
-            Moviendo <strong id="ft-move-ex-name" class="text-white"></strong> (actualmente <span id="ft-move-current-pos" class="text-cyan-400 font-bold"></span>). Los demás ejercicios se desplazarán automáticamente.
+          <!-- Bento Grid: Contexto + KPI Posición Actual -->
+          <div class="grid grid-cols-3 gap-2.5">
+            <div class="ft-box ft-box--compact ft-box--subtle col-span-2 rounded-2xl p-3 bg-zinc-900/75 border border-white/10 flex flex-col justify-center">
+              <span class="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Ejercicio activo</span>
+              <strong id="ft-move-ex-name" class="text-xs font-bold text-white mt-0.5 leading-snug"></strong>
+            </div>
+            <div class="ft-box ft-box--compact rounded-2xl p-3 bg-cyan-500/10 border border-cyan-400/30 flex flex-col items-center justify-center text-center">
+              <span class="text-[10px] font-mono uppercase text-cyan-300/80">Actual</span>
+              <span id="ft-move-current-pos" class="text-lg font-extrabold font-mono text-cyan-300 tabular-nums leading-tight mt-0.5"></span>
+            </div>
           </div>
 
-          <div>
-            <label class="text-[11px] font-semibold text-slate-400 block mb-1.5">Mover al puesto:</label>
-            <select id="ft-move-target-idx" class="w-full text-sm font-semibold rounded-xl px-3.5 py-2.5 bg-slate-900 border border-slate-700 text-white focus:border-cyan-500 outline-none"></select>
+          <!-- Bento Box: Destino -->
+          <div class="ft-box ft-box--compact ft-box--subtle rounded-2xl p-3.5 bg-zinc-900/70 border border-white/10 space-y-2">
+            <div class="flex items-center justify-between">
+              <label for="ft-move-target-idx" class="text-[11px] font-bold text-zinc-200">Nueva posición</label>
+              <span class="text-[10px] font-mono text-zinc-500">Auto-desplazamiento</span>
+            </div>
+            <select id="ft-move-target-idx"
+              class="w-full text-sm font-semibold rounded-xl px-3.5 py-2.5 bg-zinc-950/90 border border-white/15 text-white focus:border-cyan-400 outline-none transition"></select>
+            <p class="text-[11px] text-zinc-400 leading-snug">
+              Los demás ejercicios del bloque se reacomodarán en cadena automáticamente.
+            </p>
           </div>
 
-          <label class="flex items-center justify-between gap-3 cursor-pointer p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
+          <!-- Bento Box: Alcance Temporal -->
+          <label class="ft-box ft-box--compact ft-box--interactive flex items-center justify-between gap-3 cursor-pointer p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/30 hover:border-amber-400/50 transition">
             <div>
               <span class="text-xs font-bold text-amber-300 block">Solo esta semana</span>
-              <span class="text-[11px] text-slate-400">Desmárcalo para cambiar el orden permanente</span>
+              <span class="text-[11px] text-zinc-400">Desmárcalo para cambiar el orden permanente</span>
             </div>
-            <input type="checkbox" id="ft-move-only-week" checked class="w-5 h-5 accent-amber-500 shrink-0">
+            <input type="checkbox" id="ft-move-only-week" checked class="w-5 h-5 accent-amber-400 shrink-0 cursor-pointer">
           </label>
 
-          <button type="button" onclick="ftConfirmMoveExercise()" class="w-full py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-bold shadow-lg active:scale-95 transition flex items-center justify-center gap-2">
-            <i class="ph ph-arrows-down-up text-base"></i> Aplicar movimiento
+          <!-- CTA -->
+          <button type="button" onclick="ftConfirmMoveExercise()"
+            class="w-full py-3 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:brightness-110 text-zinc-950 text-sm font-extrabold shadow-[0_0_24px_rgba(34,211,238,0.28)] active:scale-[0.98] transition flex items-center justify-center gap-2">
+            <i class="ph ph-arrows-down-up text-base font-bold"></i> Aplicar movimiento
           </button>
         </div>
       </div>
 
-      <!-- Modal: Sustraer Ejercicio -->
-      <div id="ft-remove-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[90] hidden items-end sm:items-center justify-center p-4">
-        <div class="bg-[#131c2e] w-full max-w-md rounded-3xl p-5 border border-slate-800 shadow-2xl space-y-4">
-          <div class="flex items-center justify-between">
+      <!-- Modal: Sustraer Ejercicio (Dark Kinetic Bento) -->
+      <div id="ft-remove-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-[90] hidden items-end sm:items-center justify-center p-4">
+        <div data-ui-style="dark-kinetic" class="ft-box w-full max-w-md rounded-3xl p-5 bg-zinc-950/90 border border-white/10 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85)] space-y-3.5">
+          <!-- Header -->
+          <div class="flex items-start justify-between gap-3">
             <div>
-              <span class="text-[10px] font-bold uppercase tracking-wider text-red-400">Quitar del día</span>
-              <h3 class="text-base font-extrabold text-white">Sustraer ejercicio</h3>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-[10px] font-mono font-bold uppercase tracking-wider text-rose-300">
+                <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
+                Quitar del día
+              </span>
+              <h3 class="text-base font-extrabold text-white mt-1.5 tracking-tight">Sustraer ejercicio</h3>
             </div>
-            <button type="button" onclick="ftCloseModal('ft-remove-modal')" class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+            <button type="button" onclick="ftCloseModal('ft-remove-modal')" aria-label="Cerrar"
+              class="w-8 h-8 rounded-full bg-zinc-900/90 border border-white/10 text-zinc-400 hover:text-white hover:border-white/25 flex items-center justify-center transition">
               <i class="ph ph-x font-bold"></i>
             </button>
           </div>
 
-          <p class="text-xs text-slate-300 leading-relaxed">
-            ¿Quieres quitar <strong id="ft-remove-ex-name" class="text-white"></strong> de esta sesión? Tu historial previo en Analíticas no se borra.
-          </p>
+          <!-- Bento Box: Confirmación + Garantía de Historial -->
+          <div class="ft-box ft-box--compact rounded-2xl p-3.5 bg-rose-500/10 border border-rose-400/25 space-y-2">
+            <p class="text-xs text-zinc-200 leading-relaxed">
+              ¿Quieres quitar <strong id="ft-remove-ex-name" class="text-white"></strong> de esta sesión?
+            </p>
+            <div class="flex items-center gap-1.5 text-[11px] text-emerald-300/90 font-medium">
+              <i class="ph ph-shield-check text-sm shrink-0"></i>
+              <span>Tu historial previo en Analíticas no se borra.</span>
+            </div>
+          </div>
 
-          <label class="flex items-center justify-between gap-3 cursor-pointer p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
+          <!-- Bento Box: Alcance Temporal -->
+          <label class="ft-box ft-box--compact ft-box--interactive flex items-center justify-between gap-3 cursor-pointer p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/30 hover:border-amber-400/50 transition">
             <div>
               <span class="text-xs font-bold text-amber-300 block">Solo esta semana</span>
-              <span class="text-[11px] text-slate-400">Si lo desmarcas, se quitará de tu plantilla fija</span>
+              <span class="text-[11px] text-zinc-400">Si lo desmarcas, se quitará de tu plantilla fija</span>
             </div>
-            <input type="checkbox" id="ft-remove-only-week" checked class="w-5 h-5 accent-amber-500 shrink-0">
+            <input type="checkbox" id="ft-remove-only-week" checked class="w-5 h-5 accent-amber-400 shrink-0 cursor-pointer">
           </label>
 
-          <div class="grid grid-cols-2 gap-2">
-            <button type="button" onclick="ftCloseModal('ft-remove-modal')" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">Cancelar</button>
-            <button type="button" onclick="ftConfirmRemoveExercise()" class="py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center justify-center gap-1.5">
+          <!-- CTAs -->
+          <div class="grid grid-cols-2 gap-2.5 pt-0.5">
+            <button type="button" onclick="ftCloseModal('ft-remove-modal')"
+              class="py-2.5 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-zinc-300 text-xs font-bold transition">
+              Cancelar
+            </button>
+            <button type="button" onclick="ftConfirmRemoveExercise()"
+              class="py-2.5 rounded-2xl bg-gradient-to-r from-rose-600 to-red-500 hover:brightness-110 text-white text-xs font-extrabold shadow-[0_0_20px_rgba(244,63,94,0.3)] active:scale-[0.98] transition flex items-center justify-center gap-1.5">
               <i class="ph ph-trash"></i> Sustraer
             </button>
           </div>
         </div>
       </div>
 
-      <!-- Modal: Swapper Completo Guía Nippard -->
-      <div id="ft-full-swap-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[90] hidden items-end sm:items-center justify-center p-4">
-        <div class="bg-[#131c2e] w-full max-w-md rounded-3xl p-5 border border-slate-800 shadow-2xl space-y-4">
-          <div class="flex items-center justify-between">
+      <!-- Modal: Swapper Completo Guía Nippard (Dark Kinetic Bento) -->
+      <div id="ft-full-swap-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-[90] hidden items-end sm:items-center justify-center p-4">
+        <div data-ui-style="dark-kinetic" class="ft-box w-full max-w-md rounded-3xl p-5 bg-zinc-950/90 border border-white/10 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85)] space-y-3.5">
+          <!-- Header -->
+          <div class="flex items-start justify-between gap-3">
             <div>
-              <span class="text-[10px] font-bold uppercase tracking-wider text-purple-400">Guía Nippard Completa</span>
-              <h3 class="text-base font-extrabold text-white">Cambiar ejercicio</h3>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/35 text-[10px] font-mono font-bold uppercase tracking-wider text-violet-300">
+                <span class="w-1.5 h-1.5 rounded-full bg-violet-400"></span>
+                Guía Nippard Completa
+              </span>
+              <h3 class="text-base font-extrabold text-white mt-1.5 tracking-tight">Cambiar ejercicio</h3>
             </div>
-            <button type="button" onclick="ftCloseModal('ft-full-swap-modal')" class="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+            <button type="button" onclick="ftCloseModal('ft-full-swap-modal')" aria-label="Cerrar"
+              class="w-8 h-8 rounded-full bg-zinc-900/90 border border-white/10 text-zinc-400 hover:text-white hover:border-white/25 flex items-center justify-center transition">
               <i class="ph ph-x font-bold"></i>
             </button>
           </div>
 
-          <div class="text-xs text-slate-400">Actual: <strong id="ft-full-swap-current" class="text-white"></strong></div>
+          <!-- Bento Box: Ejercicio Actual -->
+          <div class="ft-box ft-box--compact ft-box--subtle rounded-2xl p-3 bg-zinc-900/75 border border-white/10">
+            <span class="text-[10px] font-mono uppercase tracking-wider text-zinc-400 block">Actual en tarjeta</span>
+            <strong id="ft-full-swap-current" class="text-xs font-bold text-white mt-0.5 block"></strong>
+          </div>
 
-          <div class="space-y-3">
+          <!-- Bento Box: Selectores -->
+          <div class="ft-box ft-box--compact ft-box--subtle rounded-2xl p-3.5 bg-zinc-900/70 border border-white/10 space-y-3">
             <div>
-              <label class="text-[11px] font-semibold text-slate-400 block mb-1.5">Grupo muscular</label>
-              <select id="ft-full-swap-muscle" onchange="ftPopulateFullSwapExercises(this.value)" class="w-full text-sm font-semibold rounded-xl px-3.5 py-2.5 bg-slate-900 border border-slate-700 text-white focus:border-purple-500 outline-none"></select>
+              <label for="ft-full-swap-muscle" class="text-[11px] font-bold text-zinc-300 block mb-1.5">Grupo muscular</label>
+              <select id="ft-full-swap-muscle" onchange="ftPopulateFullSwapExercises(this.value)"
+                class="w-full text-sm font-semibold rounded-xl px-3.5 py-2.5 bg-zinc-950/90 border border-white/15 text-white focus:border-violet-400 outline-none transition"></select>
             </div>
             <div>
-              <label class="text-[11px] font-semibold text-slate-400 block mb-1.5">Ejercicio (Guía Nippard)</label>
-              <select id="ft-full-swap-ex" class="w-full text-sm font-semibold rounded-xl px-3.5 py-2.5 bg-slate-900 border border-slate-700 text-white focus:border-purple-500 outline-none"></select>
+              <label for="ft-full-swap-ex" class="text-[11px] font-bold text-zinc-300 block mb-1.5">Ejercicio (Guía Nippard)</label>
+              <select id="ft-full-swap-ex"
+                class="w-full text-sm font-semibold rounded-xl px-3.5 py-2.5 bg-zinc-950/90 border border-white/15 text-white focus:border-violet-400 outline-none transition"></select>
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="ftResetFullSwap()" class="px-3.5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">Restaurar</button>
-            <button type="button" onclick="ftConfirmFullSwap()" class="flex-1 py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-sm font-bold shadow-lg active:scale-95 transition">Aplicar cambio</button>
+          <!-- CTAs -->
+          <div class="flex items-center gap-2.5 pt-0.5">
+            <button type="button" onclick="ftResetFullSwap()"
+              class="px-4 py-3 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-zinc-300 text-xs font-bold transition">
+              Restaurar
+            </button>
+            <button type="button" onclick="ftConfirmFullSwap()"
+              class="flex-1 py-3 rounded-2xl bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:brightness-110 text-white text-sm font-extrabold shadow-[0_0_24px_rgba(139,92,246,0.32)] active:scale-[0.98] transition">
+              Aplicar cambio
+            </button>
           </div>
         </div>
       </div>
@@ -629,27 +695,30 @@
         swapBtn.classList.add('hidden');
       }
 
+      // Barra de Controles Rápidos estilo Dark Kinetic Bento Dock
+      // Mantiene [data-ft-controls-bar="1"] intacto para compatibilidad con ft-auth.js (botón Super Serie)
       if (!el.querySelector('[data-ft-controls-bar="1"]')) {
         const bar = document.createElement('div');
         bar.dataset.ftControlsBar = '1';
-        bar.className = 'flex flex-wrap items-center gap-1.5 mt-2.5 pt-2.5 border-t border-slate-800/70';
+        bar.className =
+          'flex flex-wrap items-center gap-1.5 mt-3 p-2 rounded-2xl bg-zinc-950/65 border border-white/10 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]';
 
         const swapPill = !item.isSuperset
           ? `<button type="button" onclick="ftOpenFullNippardSwap('${escAttr(item.id)}', '${escAttr(exName)}')"
-               class="px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/30 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition">
-               <i class="ph ph-arrows-left-right text-xs"></i> Cambiar
+               class="px-2.5 py-1.5 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-400/35 hover:border-violet-400/60 text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition">
+               <i class="ph ph-arrows-left-right text-xs text-violet-300"></i> Cambiar
              </button>`
           : '';
 
         bar.innerHTML = `
           ${swapPill}
           <button type="button" onclick="ftOpenMoveModal('${escAttr(item.id)}')"
-            class="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition">
-            <i class="ph ph-arrows-down-up text-xs"></i> Mover
+            class="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-400/35 hover:border-cyan-400/60 text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition">
+            <i class="ph ph-arrows-down-up text-xs text-cyan-300"></i> Mover
           </button>
           <button type="button" onclick="ftOpenRemoveModal('${escAttr(item.id)}', '${escAttr(exName)}')"
-            class="px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition">
-            <i class="ph ph-trash text-xs"></i> Sustraer
+            class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/35 hover:border-rose-400/60 text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition">
+            <i class="ph ph-trash text-xs text-rose-300"></i> Sustraer
           </button>
         `;
 
@@ -661,26 +730,39 @@
         }
       }
 
+      // Banner de Solo Lectura estilo Dark Kinetic Status Box
       if (!isTodaySelected()) {
         const banner = document.createElement('div');
-        banner.className = 'mb-3 p-3 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-between gap-2';
+        banner.className =
+          'mb-3 p-3 rounded-2xl bg-zinc-950/80 backdrop-blur-md border border-amber-400/35 shadow-[0_8px_24px_-10px_rgba(245,158,11,0.28)] flex items-center justify-between gap-2.5';
         banner.innerHTML = `
-          <div class="flex items-center gap-2 text-xs text-amber-200 min-w-0">
-            <i class="ph ph-lock-simple text-base text-amber-400 shrink-0"></i>
-            <span class="truncate"><strong>Solo lectura</strong> · Viendo ${escHtml(formatDateShort(getSelectedDate()))}</span>
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+              <i class="ph ph-lock-simple text-sm text-amber-300"></i>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+                <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">Solo lectura</span>
+              </div>
+              <p class="text-xs text-zinc-200 font-semibold truncate tabular-nums">
+                Viendo ${escHtml(formatDateShort(getSelectedDate()))}
+              </p>
+            </div>
           </div>
-          <button type="button" onclick="ftGoToToday()" class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold shrink-0 active:scale-95 transition">
+          <button type="button" onclick="ftGoToToday()"
+            class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:brightness-110 text-zinc-950 text-[11px] font-extrabold shadow-[0_0_16px_rgba(251,191,36,0.3)] shrink-0 active:scale-95 transition">
             Ir a Hoy
           </button>
         `;
         el.prepend(banner);
 
-        el.querySelectorAll('input, select').forEach(inp => {
+        el.querySelectorAll('input, select').forEach((inp) => {
           inp.disabled = true;
           inp.classList.add('opacity-50', 'cursor-not-allowed');
         });
 
-        el.querySelectorAll('button').forEach(btn => {
+        el.querySelectorAll('button').forEach((btn) => {
           const oc = btn.getAttribute('onclick') || '';
           const allowInReadOnly =
             oc.includes('ftGoToToday') ||
