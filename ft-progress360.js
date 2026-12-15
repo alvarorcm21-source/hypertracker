@@ -770,7 +770,7 @@
         const res = orig.apply(this, arguments);
         enableBodyTabForAll();
         const verEl = document.getElementById('fittracker-real-version');
-        if (verEl) verEl.textContent = `FitTracker ${P360_VERSION} · Progreso 360°`;
+        if (verEl) verEl.textContent = `FitTracker ${window.FITTRACKER_VERSION || P360_VERSION} · Progreso 360°`
         return res;
       };
       window[fnName].__ftP360TabHooked = true;

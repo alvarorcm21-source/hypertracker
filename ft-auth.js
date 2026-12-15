@@ -210,7 +210,7 @@
 
     const verEl = document.getElementById('fittracker-real-version');
     if (verEl) {
-      verEl.textContent = `FitTracker ${AUTH_VERSION} · Beta Abierta`;
+      verEl.textContent = `FitTracker ${window.FITTRACKER_VERSION || AUTH_VERSION} · Beta Abierta`;
     }
 
     // 4. Oculta cualquier checkbox heredado de "sincronizar con Ariel" en Cambio de días

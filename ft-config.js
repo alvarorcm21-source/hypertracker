@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const VERSION = 'v3.0.0';
+  const VERSION = 'v3.2.3';
   const SUPABASE_URL = 'https://ljshdeexouqbartlrumx.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_mKFA1FH6TKLm4vUgDrI94Q_wrtw98XC';
 

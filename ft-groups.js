@@ -625,7 +625,7 @@
         const res = orig.apply(this, arguments);
         injectGroupsDrawerButton();
         const verEl = document.getElementById('fittracker-real-version');
-        if (verEl) verEl.textContent = `FitTracker ${GROUPS_VERSION} · Beta Abierta`;
+        if (verEl) verEl.textContent = `FitTracker ${window.FITTRACKER_VERSION || GROUPS_VERSION} · Beta Abierta`;
         return res;
       };
       window[fnName].__ftGroupsHooked = true;
