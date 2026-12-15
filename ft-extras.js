@@ -261,23 +261,23 @@
     const stepsHTML = hasActive && !state.collapsed
       ? `
         <div class="mt-3 pt-3 border-t border-emerald-500/25 space-y-2">
-          ${proto.subtitle ? `<p class="text-[11px] text-emerald-200/80">\${escHtml(proto.subtitle)}</p>` : ''}
+          ${proto.subtitle ? `<p class="text-[11px] text-emerald-200/80">${escHtml(proto.subtitle)}</p>` : ''}
           <div class="space-y-1.5">
             ${proto.steps.map((txt, idx) => {
               const checked = Boolean(state.checks?.[idx]);
               return `
-                <button type="button" onclick="ftToggleWarmupStep(\${idx})"
-                  class="w-full text-left flex items-start gap-2.5 p-2 rounded-xl border transition active:scale-[0.99] \${
+                <button type="button" onclick="ftToggleWarmupStep(${idx})"
+                  class="w-full text-left flex items-start gap-2.5 p-2 rounded-xl border transition active:scale-[0.99] ${
                     checked
                       ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200 line-through opacity-80'
                       : 'bg-slate-900/60 border-slate-800/80 text-slate-200 hover:border-emerald-500/35'
                   }">
-                  <span class="w-5 h-5 mt-0.5 rounded-md border flex items-center justify-center shrink-0 \${
+                  <span class="w-5 h-5 mt-0.5 rounded-md border flex items-center justify-center shrink-0 ${
                     checked ? 'bg-emerald-500 border-emerald-400 text-slate-950' : 'border-emerald-500/45 text-transparent'
                   }">
                     <i class="ph ph-check-bold text-xs"></i>
                   </span>
-                  <span class="text-xs leading-snug">\${escHtml(txt)}</span>
+                  <span class="text-xs leading-snug">${escHtml(txt)}</span>
                 </button>
               `;
             }).join('')}
@@ -302,7 +302,7 @@
                 <span class="text-[11px] font-extrabold uppercase tracking-wider ${
                   hasActive ? 'text-emerald-300' : 'text-slate-300'
                 }">Calentamiento opcional</span>
-                ${hasActive ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md \${
+                ${hasActive ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
                   allDone ? 'bg-emerald-500/25 text-emerald-200' : 'bg-slate-900/80 text-emerald-300'
                 }">${doneSteps}/${totalSteps}</span>` : ''}
               </div>
@@ -310,7 +310,7 @@
             ${hasActive ? `
               <button type="button" onclick="ftToggleWarmupCollapse()"
                 class="px-2.5 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
-                \${state.collapsed ? 'Mostrar' : 'Ocultar'}
+                ${state.collapsed ? 'Mostrar' : 'Ocultar'}
               </button>
             ` : ''}
           </div>

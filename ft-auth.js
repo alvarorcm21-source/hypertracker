@@ -137,8 +137,12 @@
 
   // ---------------- APLICAR INTERFAZ DE USUARIOS IGUALES ----------------
   function applyEqualUserUI() {
-    injectEqualUsersCSS();
+  injectEqualUsersCSS();
 
+  // Garantiza autonomía de edición (Combinar y Separar Super Series) para todos los perfiles
+  if (typeof isAdminSession !== 'undefined') {
+    isAdminSession = true;
+  }
     const cached = readLS(SESSION_KEY, null);
     const pid = typeof viewingProfileId !== 'undefined' ? viewingProfileId : (cached?.userId || 'alvaro');
     const displayName = activeDisplayName || cached?.fullName || (typeof USER_PROFILES !== 'undefined' && USER_PROFILES[pid]?.name) || 'Atleta';
@@ -589,6 +593,7 @@
   };
 
   // ---------------- HOOKS DE CICLO DE VIDA ----------------
+  // ---------------- HOOKS DE CICLO DE VIDA ----------------
   function hookAuthLifecycle() {
     const origLogout = window.logoutToUserSelect;
     window.logoutToUserSelect = async function () {
@@ -597,12 +602,14 @@
       sessionStorage.removeItem(SESSION_ALIVE_KEY);
       activeDisplayName = '';
       window.FT_AUTH_USER = null;
+
       if (sb) {
         try { await sb.auth.signOut(); } catch {}
       }
       if (window.FitCloud && typeof window.FitCloud.logout === 'function') {
         try { await window.FitCloud.logout(); } catch {}
       }
+
       if (typeof origLogout === 'function') {
         origLogout.apply(this, arguments);
       } else if (typeof window.showUserSelectScreen === 'function') {
@@ -627,12 +634,34 @@
       window.ftSaveCopilotProfile.__ftAuthHooked = true;
     }
 
-    ['enterApp', 'updateRoleAndDrawerUI', 'updateHeaderAndTabsForProfile', 'openConsoleDrawer', 'renderScheduleView'].forEach(fnName => {
+    ['enterApp', 'updateRoleAndDrawerUI', 'updateHeaderAndTabsForProfile', 'openConsoleDrawer', 'renderScheduleView', 'rerenderCurrentDay'].forEach(fnName => {
       const orig = window[fnName];
       if (typeof orig !== 'function' || orig.__ftEqualUserHooked) return;
       window[fnName] = function () {
+        if (typeof isAdminSession !== 'undefined') {
+          isAdminSession = true;
+        }
         const res = orig.apply(this, arguments);
         applyEqualUserUI();
+
+        if (fnName === 'rerenderCurrentDay' && typeof window.openCombineModal === 'function') {
+          const hasVisibleCombine = [...document.querySelectorAll('button[onclick*="openCombineModal"]')]
+            .some(b => !b.classList.contains('hidden') && b.offsetParent !== null);
+
+          if (!hasVisibleCombine) {
+            document.querySelectorAll('[data-ft-controls-bar="1"]').forEach(bar => {
+              if (bar.querySelector('[data-ft-combine-pill="1"]')) return;
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.dataset.ftCombinePill = '1';
+              btn.setAttribute('onclick', 'openCombineModal()');
+              btn.className = 'px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition';
+              btn.innerHTML = '<i class="ph ph-link text-xs"></i> Super Serie';
+              bar.appendChild(btn);
+            });
+          }
+        }
+
         return res;
       };
       window[fnName].__ftEqualUserHooked = true;

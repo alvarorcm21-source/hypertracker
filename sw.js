@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fittracker-v3.0.0';
+const CACHE_NAME = 'fittracker-v3.0.3';
 const CORE_ASSETS = [
   './',
   './index.html',
